@@ -21,7 +21,6 @@ MIN_TEXT_CHARS = 30  #fewer characters than this on a PDF page will be treat as 
 
 #image cleaning
 def preprocess_image(image: Image.Image) -> Image.Image:
-    """Grayscale, enlarge, denoise, even out lighting and straighten the page."""
     img = np.array(image.convert("L"))
 
     #enlarge small images

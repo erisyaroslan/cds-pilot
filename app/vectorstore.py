@@ -9,7 +9,6 @@ collection = client.get_or_create_collection(
 
 
 def add_document(doc_id: str, filename: str, chunks: list[str]) -> None:
-    """Embed the chunks and store them in ChromaDB."""
     if not chunks:
         return
     embeddings = model.encode(chunks).tolist()
@@ -25,7 +24,6 @@ def add_document(doc_id: str, filename: str, chunks: list[str]) -> None:
 
 
 def search(query: str, k: int = 5) -> list[dict]:
-    """Return the best matching documents for the query, one result per document."""
     if collection.count() == 0:
         return []
 
@@ -53,7 +51,6 @@ def search(query: str, k: int = 5) -> list[dict]:
 
 
 def list_documents() -> list[dict]:
-    """List every indexed document with its chunk count."""
     res = collection.get(include=["metadatas"])
     docs = {}
     for meta in res["metadatas"]:
@@ -66,5 +63,9 @@ def list_documents() -> list[dict]:
 
 
 def delete_document(doc_id: str) -> None:
-    """Remove all chunks of a document from the vector store."""
     collection.delete(where={"doc_id": doc_id})
+
+def get_chunks(doc_id: str) -> list[str]:
+    res = collection.get(where={"doc_id": doc_id}, include=["documents", "metadatas"])
+    pairs = sorted(zip(res["metadatas"], res["documents"]), key=lambda p: p[0]["chunk"])
+    return [doc for _, doc in pairs]

@@ -1,15 +1,18 @@
+import re
+
+
 def chunk_text(text: str, size: int = 800, overlap: int = 150) -> list[str]:
-    """Split text into overlapping chunks, preferring to cut at sentence ends."""
-    text = " ".join(text.split())  # collapse extra whitespace and newlines
+    text = re.sub(r"[ \t]+", " ", text)       #keep line breaks
+    text = re.sub(r"\n\s*\n+", "\n", text).strip()
     chunks = []
     start = 0
 
     while start < len(text):
         end = min(start + size, len(text))
 
-        # Try to end the chunk at a sentence boundary instead of mid-sentence
         if end < len(text):
             cut = max(
+                text.rfind("\n", start, end),
                 text.rfind(". ", start, end),
                 text.rfind("? ", start, end),
                 text.rfind("! ", start, end),

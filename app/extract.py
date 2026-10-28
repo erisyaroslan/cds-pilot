@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 TESSDATA_DIR = os.path.abspath("tessdata").replace("\\", "/")
 SUPPORTED = {"pdf", "docx", "xlsx", "txt", "png", "jpg", "jpeg", "tiff"}
 MIN_TEXT_CHARS = 30  #fewer characters than this on a PDF page will be treat as scan
+USE_TEXT_FLOW = True  #read PDF text in stream order, so columns stay separate
 
 
 #image cleaning
@@ -107,7 +108,7 @@ def _extract_pdf(path: str) -> str:
     pages = []
     with pdfplumber.open(path) as pdf:
         for i, page in enumerate(pdf.pages):
-            text = page.extract_text() or ""
+            text = page.extract_text(use_text_flow=USE_TEXT_FLOW) or ""
             if len(text.strip()) < MIN_TEXT_CHARS:
                 logger.info("Page %d has no text layer, using OCR", i + 1)
                 image = convert_from_path(

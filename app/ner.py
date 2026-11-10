@@ -1,7 +1,8 @@
+import os
 import re
 from collections import defaultdict
 
-CUSTOM_MODEL = "urchade/gliner_medium-v2.1"
+CUSTOM_MODEL = os.environ.get("CDS_NER_MODEL", "urchade/gliner_medium-v2.1")
 _gliner = None
 
 
@@ -13,7 +14,7 @@ def _get_gliner():
     return _gliner
 
 
-# ---------- Default entity types ----------
+#default entities
 DEFAULT_LABELS = {
     "person name": ("PERSON", 0.60),
     "company name": ("ORGANIZATION", 0.70),
@@ -26,14 +27,14 @@ COMPANY_SUFFIX = re.compile(
     r"co\.|company|plc|gmbh|group|holdings|enterprise|trading|industries|oy|pt)\b",
     re.IGNORECASE,
 )
-# Words that end a company name. Used to split two companies stuck together.
+#usual words that end a company name. split two companies stuck together.
 SUFFIX_END = {
     "bhd", "berhad", "ltd", "limited", "inc", "llc", "corp", "corporation",
     "gmbh", "plc", "co",
 }
 SUFFIX_WORDS = SUFFIX_END | {"sdn", "pte"}
 
-# Words that show a title or heading, not a company
+#general words that show a title or heading, not a company
 GENERIC_WORDS = {
     "invoice", "report", "statement", "agreement", "contract", "certificate",
     "letter", "notice", "order", "form", "application", "summary", "receipt",
@@ -49,7 +50,6 @@ def _words(text: str) -> list[str]:
 
 
 def _split_companies(text: str) -> list[str]:
-    """'Silverpine Robotics Corp. Heartland Automated Warehousing Inc.' -> two names."""
     parts, current = [], []
     for token in text.split():
         current.append(token)
@@ -66,7 +66,7 @@ def _valid_org(text: str) -> bool:
     if len(text) < 3 or not words or len(words) > 8:
         return False
     if all(w.lower() in SUFFIX_WORDS for w in words):
-        return False  # just "Ltd" or "Sdn Bhd" on its own
+        return False  #just "Ltd" or "Sdn Bhd" on its own
     if COMPANY_SUFFIX.search(text):
         return True
     if any(w.lower() in GENERIC_WORDS for w in words):
@@ -88,7 +88,7 @@ def _valid_location(text: str) -> bool:
     return len(text) >= 3 and len(text.split()) <= 3 and not any(c.isdigit() for c in text)
 
 
-# ---------- Address handling ----------
+#address handling
 STREET_WORDS = re.compile(
     r"\b(?:jalan|jln|lorong|lrg|taman|tmn|persiaran|lebuh|lebuhraya|bandar|kampung|"
     r"seksyen|lot|unit|level|floor|tingkat|blok|block|wisma|menara|bangunan|plaza|"
@@ -104,7 +104,7 @@ REGION_WORDS = re.compile(
     r"philippines|hong kong|taiwan|germany|france|netherlands)\b",
     re.IGNORECASE,
 )
-# 5-6 digit postcode, or a Canadian one like V5C 4E6. Not part of an ID like BOL-2026-99304.
+#for address with 5-6 digit postcode
 POSTCODE = re.compile(r"(?<![\w#-])(?:\d{5,6}|[A-Z]\d[A-Z] ?\d[A-Z]\d)(?![\w-])")
 NOT_ADDRESS_LINE = re.compile(
     r"^\s*(tel|fax|phone|mob|mobile|email|e-mail|attn|date|ref|invoice|bill|ship|"
@@ -121,13 +121,11 @@ def _is_address_line(line: str, going_up: bool = False) -> bool:
     if STREET_WORDS.search(line):
         return True
     if POSTCODE.search(line) and (REGION_WORDS.search(line) or "," in line):
-        return True  # a postcode alone (e.g. 'ISO 17712') is not enough
-    # A line with only a state or country counts when it sits BELOW the street lines
+        return True  
     return not going_up and bool(REGION_WORDS.search(line))
 
 
 def _looks_like_address(text: str) -> bool:
-    """A street word or a country/state word, or a postcode in a comma-separated text."""
     return bool(
         STREET_WORDS.search(text)
         or REGION_WORDS.search(text)
@@ -140,7 +138,6 @@ def _valid_address(text: str) -> bool:
 
 
 def _expand_address(chunk: str, start: int, end: int) -> str:
-    """Grow an address hit to the full block of address lines around it."""
     lines, pos = [], 0
     for line in chunk.split("\n"):
         lines.append((pos, pos + len(line), line))
@@ -160,8 +157,6 @@ def _expand_address(chunk: str, start: int, end: int) -> str:
     for i in range(first, last + 1):
         s, e, line = lines[i]
         if not _is_address_line(line):
-            # The model hit a line that is not an address line (a name, a label...).
-            # Keep only the covered part, and only if that part looks like an address.
             line = chunk[max(s, start):min(e, end)] if i in touched else ""
             if not _looks_like_address(line):
                 continue
@@ -172,7 +167,6 @@ def _expand_address(chunk: str, start: int, end: int) -> str:
 
 
 def _address_anchors(chunk: str) -> list[tuple[int, int]]:
-    """Lines with a postcode and an address clue are almost always address endings."""
     anchors, pos = [], 0
     for line in chunk.split("\n"):
         if POSTCODE.search(line) and _is_address_line(line):
@@ -209,14 +203,13 @@ VALIDATORS = {
 
 
 def _model_view(chunk: str) -> str:
-    """Models read ALL-CAPS text poorly, so show them Title Case instead."""
     letters = [c for c in chunk if c.isalpha()]
     if letters and sum(c.isupper() for c in letters) / len(letters) > 0.7:
         return chunk.title()
     return chunk
 
 
-# A company suffix that wrapped onto its own line ('...FORWARDING' / 'LTD.')
+#a company suffix that wrapped onto its own line 
 WRAPPED_SUFFIX = re.compile(
     r"[ \t]*\n[ \t]*((?:sdn\.?[ ]*)?bhd\.?|berhad|(?:pte\.?[ ]*)?ltd\.?|limited|inc\.?|"
     r"llc|corp\.?|plc)[ \t]*(?=\n|$)",
@@ -228,7 +221,7 @@ def _join_wrapped_suffix(chunk: str) -> str:
     return WRAPPED_SUFFIX.sub(r" \1", chunk)
 
 
-# ---------- Pattern-based entities ----------
+#pattern based entities
 MONTHS = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
     r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|"
@@ -264,8 +257,8 @@ def _phones(text: str) -> list[tuple[str, str]]:
         if not (keyword or looks_international or looks_local):
             continue
 
-        clean = re.sub(r"\s*\n\s*", " ", raw)       # a number wrapped over two lines
-        clean = re.sub(r"-\s+(?=\d)", "-", clean)   # '555- 0174' -> '555-0174'
+        clean = re.sub(r"\s*\n\s*", " ", raw)      
+        clean = re.sub(r"-\s+(?=\d)", "-", clean)   
         label = "FAX" if keyword and keyword.group(1).lower() == "fax" else "PHONE"
         found.append((label, clean))
     return found
@@ -280,7 +273,7 @@ def _pattern_entities(text: str) -> list[tuple[str, str]]:
     return found
 
 
-# ---------- Company names by pattern (backup for the model) ----------
+#backup model for company names
 COMPANY_NAME = re.compile(
     r"\bPT[ ]+[A-Z][\w&.'-]*(?:[ ]+[A-Z][\w&.'-]*){0,4}"
     r"|\b[A-Z][\w&.'-]*(?:[ ]+[A-Z&][\w&.'-]*){0,5}[ ]+"
@@ -304,7 +297,7 @@ def _company_names(chunk: str) -> list[str]:
     return names
 
 
-# ---------- Default entities ----------
+#default entities
 def extract_entities(chunks: list[str]) -> dict[str, list[str]]:
     model = _get_gliner()
     seen = defaultdict(dict)
@@ -322,7 +315,7 @@ def extract_entities(chunks: list[str]) -> dict[str, list[str]]:
             if label == "ADDRESS" and start is not None:
                 pieces = [_expand_address(chunk, start, end)]
             else:
-                pieces = text.split("\n")   # an entity never spans two lines
+                pieces = text.split("\n")  
                 if label == "ORGANIZATION":
                     pieces = [p for piece in pieces for p in _split_companies(piece)]
             for piece in pieces:
@@ -330,12 +323,12 @@ def extract_entities(chunks: list[str]) -> dict[str, list[str]]:
                 if VALIDATORS[label](piece):
                     seen[label].setdefault(piece.lower(), piece)
 
-        # Backup: company names by suffix (Sdn Bhd, Pte Ltd, Inc, PT ...)
+        # backup company names by suffix (Sdn Bhd, Pte Ltd, Inc, PT ...)
         for text in _company_names(chunk):
             if _valid_org(text):
                 seen["ORGANIZATION"].setdefault(text.lower(), text)
 
-        # Backup: addresses by their postcode line
+        #backup addresses by their postcode line
         for start, end in _address_anchors(chunk):
             text = _expand_address(chunk, start, end).strip(" ,.;:-\n\t")
             if _valid_address(text):
@@ -358,21 +351,114 @@ def extract_entities(chunks: list[str]) -> dict[str, list[str]]:
     return {label: items for label, items in result.items() if items}
 
 
-# ---------- Custom entities ----------
+#custom entities
+ID_LABEL = re.compile(r"\b(number|no|ref|reference|id)\b", re.I)
+
+
+def _clean_value(text: str) -> str:
+    text = re.sub(r"-\s*\n\s*", "-", text)     
+    return " ".join(text.split()).strip(" ,.;:|")
+
+
+def _echoes_label(text: str, label: str) -> bool:
+    if any(c.isdigit() for c in text):
+        return False
+    t = re.findall(r"[a-z]+", text.lower())
+    l = re.findall(r"[a-z]+", label.lower())
+    return bool(t) and all(any(lw.startswith(tw) for lw in l) for tw in t)
+
+
+def _is_plural(label: str) -> bool:
+    last = label.lower().split()[-1]
+    return last.endswith("s") and not last.endswith(("ss", "us", "is"))
+
+
+def _code_like(text: str) -> bool:
+    return any(c.isdigit() for c in text) and not any(c.isspace() for c in text)
+
+
+def _shape(text: str) -> str:
+    return re.sub(r"\d+", "9", re.sub(r"[A-Za-z]", "A", text))
+
+
+def _shape_regex(shape: str):
+    if len(shape) < 3 or "9" not in shape:
+        return None  
+    body = "".join(
+        r"[A-Za-z]" if ch == "A" else r"\d+" if ch == "9" else re.escape(ch)
+        for ch in shape
+    )
+    return re.compile(r"(?<![A-Za-z0-9])" + body + r"(?![A-Za-z0-9])")
+
+def _pieces(chunks: list[str], size: int = 400):
+    """Re-split chunks into smaller pieces at line breaks."""
+    for chunk in chunks:
+        if len(chunk) <= size:
+            yield chunk
+            continue
+        current = ""
+        for line in chunk.split("\n"):
+            if current and len(current) + len(line) + 1 > size:
+                yield current
+                current = line
+            else:
+                current = f"{current}\n{line}" if current else line
+        if current:
+            yield current
+
+
 def extract_custom_entities(
-    chunks: list[str], labels: list[str], threshold: float = 0.5
-) -> dict[str, list[str]]:
+    chunks: list[str],
+    labels: list[str],
+    threshold: float = 0.4,
+    relative: float = 0.75,
+    window: int = 0,
+    debug: bool = False,
+    ) -> dict[str, list[str]]:
     labels = [l.strip() for l in labels if l.strip()]
     if not labels:
         return {}
 
     model = _get_gliner()
-    found = {label: {} for label in labels}
+    hits = {label: {} for label in labels}   
 
-    for chunk in chunks:
+    for chunk in (_pieces(chunks, window) if window else chunks):
         for ent in model.predict_entities(_model_view(chunk), labels, threshold=threshold):
+            label = ent["label"]
             start, end = ent.get("start"), ent.get("end")
-            text = chunk[start:end] if start is not None else ent["text"]
-            found[ent["label"]].setdefault(text.lower(), text.strip())
+            text = _clean_value(chunk[start:end] if start is not None else ent["text"])
+            if debug:
+                print(f"  {ent['score']:.2f}  {label:28} {text!r}")
+            if not text or _echoes_label(text, label):
+                continue
+            if ID_LABEL.search(label) and not any(c.isdigit() for c in text):
+                continue   #a number or reference must contain a digit
+            key = text.lower()
+            if key not in hits[label] or ent["score"] > hits[label][key][0]:
+                hits[label][key] = (ent["score"], text)
 
-    return {label: sorted(v.values()) for label, v in found.items() if v}
+    document = "\n".join(chunks)
+    result = {}
+    for label in labels:
+        if not hits[label]:
+            continue
+        scored = sorted(hits[label].values(), reverse=True)   #best first
+        best_score, best_text = scored[0]
+
+        if _code_like(best_text):
+            shape = _shape(best_text)
+            kept = {t.lower(): t for _, t in scored if _code_like(t) and _shape(t) == shape}
+            pattern = _shape_regex(shape) if _is_plural(label) else None
+            if pattern:
+                for m in pattern.finditer(document):
+                    value = _clean_value(m.group())
+                    kept.setdefault(value.lower(), value)
+            result[label] = sorted(kept.values())
+        elif _is_plural(label):
+            result[label] = sorted(t for _, t in scored)   
+        else:
+            result[label] = sorted(
+                t for s, t in scored if s >= relative * best_score
+            )
+
+    return result

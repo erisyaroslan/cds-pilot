@@ -1,0 +1,47 @@
+[
+  {
+    "name": "Meetings and Memos",
+    "description": "Meeting minutes, memos, internal announcements and letters",
+    "keywords": [
+      "minutes",
+      "memo",
+      "agenda"
+    ]
+  },
+  {
+    "name": "Finance",
+    "description": "Invoices, receipts, payments, tax documents, bank statements and purchase orders",
+    "keywords": [
+      "invoice",
+      "receipt",
+      "payment"
+    ]
+  },
+  {
+    "name": "Human Resources",
+    "description": "Resumes, job applications, employment contracts, leave forms and recruitment documents",
+    "keywords": [
+      "resume",
+      "candidate",
+      "employment"
+    ]
+  },
+  {
+    "name": "Legal and Contracts",
+    "description": "Contracts, agreements, terms and conditions, policies and legal notices",
+    "keywords": [
+      "agreement",
+      "contract",
+      "clause"
+    ]
+  },
+  {
+    "name": "Shipping and Logistics",
+    "description": "Shipping manifests, waybills, customs documents, delivery orders and cargo shipments",
+    "keywords": [
+      "customs",
+      "cargo",
+      "waybill"
+    ]
+  }
+]

@@ -14,7 +14,10 @@ from app.ner import extract_custom_entities, extract_entities
 from app.vectorstore import (
     add_document, delete_document, get_chunks, list_documents, search,
 )
-
+from app.categorize import (
+    add_folder, assign, delete_folder, documents_in_folder, get_assignment,
+    list_folders, remove_assignment, suggest_folders,
+)
 app = FastAPI(title="Cognitive Document System - Pilot")
 os.makedirs("uploads", exist_ok=True)
 os.makedirs("entities", exist_ok=True)
@@ -80,12 +83,17 @@ def upload(
     with open(_entity_path(doc_id), "w", encoding="utf-8") as f:
         json.dump(record, f, indent=2)
 
+    try:
+        folder_suggestion = suggest_folders(doc_id)
+    except Exception:
+        folder_suggestion = None
+
     return {
         "doc_id": doc_id,
         "filename": filename,
         "characters": len(text),
         "chunks": len(chunks),
-        "entities": default,
+        "entities": default, "folder_suggestion": folder_suggestion,
         "custom_entities": custom,
         "processing_seconds": round(time.time() - start, 2),
     }
@@ -135,6 +143,63 @@ def custom_entities_endpoint(doc_id: str, req: CustomEntityRequest):
         "seconds": round(time.time() - start, 2),
     }
 
+class FolderRequest(BaseModel):
+    name: str
+    description: str = ""
+    keywords: list[str] = []
+
+
+class AssignRequest(BaseModel):
+    folder: str
+
+
+@app.post("/folders")
+def create_folder(req: FolderRequest):
+    try:
+        return add_folder(req.name, req.description, req.keywords)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/folders")
+def folders():
+    return list_folders()
+
+
+@app.delete("/folders/{name}")
+def remove_folder(name: str):
+    if not delete_folder(name):
+        raise HTTPException(404, "Folder not found.")
+    return {"deleted": name}
+
+
+@app.get("/folders/{name}/documents")
+def folder_documents(name: str):
+    ids = set(documents_in_folder(name))
+    return [d for d in list_documents() if d["doc_id"] in ids]
+
+
+@app.post("/documents/{doc_id}/suggest-folder")
+def suggest(doc_id: str):
+    """Suggestion only. Nothing is filed until the user confirms."""
+    try:
+        return suggest_folders(doc_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/documents/{doc_id}/folder")
+def confirm_folder(doc_id: str, req: AssignRequest):
+    """The user confirmed (or chose) a folder."""
+    try:
+        return {"doc_id": doc_id, "folder": assign(doc_id, req.folder)}
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/documents/{doc_id}/folder")
+def document_folder(doc_id: str):
+    return {"doc_id": doc_id, "folder": get_assignment(doc_id)}
 
 @app.get("/search")
 def semantic_search(q: str, k: int = 5):
@@ -159,4 +224,5 @@ def remove_document(doc_id: str):
         os.remove(f)
     if os.path.exists(_entity_path(doc_id)):
         os.remove(_entity_path(doc_id))
+        remove_assignment(doc_id)
     return {"deleted": doc_id}

@@ -7,3 +7,6 @@ __pycache__/
 sample_docs/private/
 entities/
 assignments.json
+secrets/
+.env
+*firebase-adminsdk*.json

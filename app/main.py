@@ -18,6 +18,8 @@ from app.categorize import (
     add_folder, assign, delete_folder, documents_in_folder, get_assignment,
     list_folders, remove_assignment, suggest_folders,
 )
+from app.rag import answer_question
+
 app = FastAPI(title="Cognitive Document System - Pilot")
 os.makedirs("uploads", exist_ok=True)
 os.makedirs("entities", exist_ok=True)
@@ -226,3 +228,30 @@ def remove_document(doc_id: str):
         os.remove(_entity_path(doc_id))
         remove_assignment(doc_id)
     return {"deleted": doc_id}
+
+class ChatRequest(BaseModel):
+    question: str
+    doc_id: str | None = None     #search one document only
+    folder: str | None = None     #or search one folder only
+    k: int = 5                    #how many chunks to read
+
+
+@app.post("/chat")
+def chat(req: ChatRequest):
+    question = req.question.strip()
+    if not question:
+        raise HTTPException(400, "Please type a question.")
+
+    doc_ids = None
+    if req.doc_id:
+        doc_ids = [req.doc_id]
+    elif req.folder:
+        doc_ids = documents_in_folder(req.folder)
+
+    start = time.time()
+    try:
+        result = answer_question(question, doc_ids, req.k)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    result["seconds"] = round(time.time() - start, 2)
+    return result

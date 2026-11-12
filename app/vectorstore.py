@@ -69,3 +69,32 @@ def get_chunks(doc_id: str) -> list[str]:
     res = collection.get(where={"doc_id": doc_id}, include=["documents", "metadatas"])
     pairs = sorted(zip(res["metadatas"], res["documents"]), key=lambda p: p[0]["chunk"])
     return [doc for _, doc in pairs]
+
+def search_chunks(query: str, k: int = 5, doc_ids: list[str] | None = None) -> list[dict]:
+    available = collection.count()
+    kwargs = {}
+    if doc_ids is not None:
+        if not doc_ids:
+            return []
+        kwargs["where"] = {"doc_id": {"$in": doc_ids}}
+        available = len(collection.get(where=kwargs["where"], include=[])["ids"])
+    if available == 0:
+        return []
+
+    res = collection.query(
+        query_embeddings=model.encode([query]).tolist(),
+        n_results=min(k, available),
+        **kwargs,
+    )
+    chunks = []
+    for text, meta, dist in zip(
+        res["documents"][0], res["metadatas"][0], res["distances"][0]
+    ):
+        chunks.append({
+            "doc_id": meta["doc_id"],
+            "filename": meta["filename"],
+            "chunk": meta["chunk"],
+            "text": text,
+            "score": round(1 - dist, 3),
+        })
+    return chunks

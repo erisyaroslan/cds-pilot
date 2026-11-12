@@ -19,8 +19,10 @@ from app.categorize import (
     list_folders, remove_assignment, suggest_folders,
 )
 from app.rag import answer_question
+from app.auth_routes import router as auth_router
 
 app = FastAPI(title="Cognitive Document System - Pilot")
+app.include_router(auth_router)
 os.makedirs("uploads", exist_ok=True)
 os.makedirs("entities", exist_ok=True)
 

@@ -3,7 +3,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.firebase_client import get_db
 
-BIG_FIELDS = ("entities", "custom", "custom_requested")   # left out of list results
+BIG_FIELDS = ("entities", "custom", "custom_requested")   #left out of list results
 
 
 def _col():
@@ -39,7 +39,6 @@ def list_for_department(department_id: str) -> list[dict]:
 
 
 def find_duplicate(department_id: str, file_hash: str):
-    """The same file already uploaded in this department, if any."""
     snaps = (
         _col()
         .where(filter=FieldFilter("department_id", "==", department_id))
@@ -50,3 +49,30 @@ def find_duplicate(department_id: str, file_hash: str):
     for s in snaps:
         return {"doc_id": s.id, **s.to_dict()}
     return None
+
+
+#filing folder
+BATCH_LIMIT = 400   #firestore allows 500 writes per batch
+
+
+def _filed_under(department_id: str, folder_name: str):
+    return (
+        _col()
+        .where(filter=FieldFilter("department_id", "==", department_id))
+        .where(filter=FieldFilter("folder", "==", folder_name))
+    )
+
+
+def ids_in_folder(department_id: str, folder_name: str) -> list[str]:
+    return [s.id for s in _filed_under(department_id, folder_name).stream()]
+
+
+def retag_folder(department_id: str, old_name: str, new_name) -> int:
+    snaps = list(_filed_under(department_id, old_name).stream())
+    db = get_db()
+    for i in range(0, len(snaps), BATCH_LIMIT):
+        batch = db.batch()
+        for s in snaps[i:i + BATCH_LIMIT]:
+            batch.update(s.reference, {"folder": new_name})
+        batch.commit()
+    return len(snaps)

@@ -12,8 +12,8 @@ from app import documents_db
 from app.auth_routes import get_current_user
 from app.auth_routes import router as auth_router
 from app.categorize import (
-    add_folder, assign, delete_folder, documents_in_folder, get_assignment,
-    list_folders, remove_assignment, suggest_folders, update_folder,
+    add_folder, assign, delete_folder, documents_in_folder, get_folder,
+    list_folders, suggest_folders, update_folder,
 )
 from app.chunking import chunk_text
 from app.extract import SUPPORTED, extract_text
@@ -24,9 +24,11 @@ from app.vectorstore import add_document, delete_document, get_chunks, search
 app = FastAPI(title="Cognitive Document System - Pilot")
 app.include_router(auth_router)
 os.makedirs("uploads", exist_ok=True)
+MAX_UPLOAD_MB = 20
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 
 
-# ---------- Helpers ----------
+#helpers
 def _parse_labels(raw: str) -> list[str]:
     return [label.strip() for label in raw.split(",") if label.strip()]
 
@@ -64,13 +66,22 @@ def upload(
     doc_id = uuid.uuid4().hex[:8]
     path = os.path.join("uploads", f"{doc_id}_{filename}")
     digest = hashlib.sha256()
+    size = 0
+    too_big = False
     with open(path, "wb") as out:
         while block := file.file.read(1024 * 1024):
+            size += len(block)
+            if size > MAX_UPLOAD_BYTES:
+                too_big = True
+                break
             digest.update(block)
             out.write(block)
+    if too_big:
+        os.remove(path)      # remove after the file is closed, which Windows requires
+        raise HTTPException(413, f"File is too large. The limit is {MAX_UPLOAD_MB} MB.")
     file_hash = digest.hexdigest()
 
-    # The same file already uploaded in this department? Do not store it twice.
+    #not store same file twice in same dept
     existing = documents_db.find_duplicate(dept, file_hash)
     if existing:
         os.remove(path)
@@ -112,12 +123,12 @@ def upload(
             "custom": custom,
         })
     except Exception:
-        delete_document(doc_id)      # do not leave half-saved chunks behind
+        delete_document(doc_id)      #do not leave half-saved chunks behind
         os.remove(path)
         raise
 
     try:
-        folder_suggestion = suggest_folders(doc_id)
+        folder_suggestion = suggest_folders(doc_id, dept)
     except Exception:
         folder_suggestion = None
 
@@ -147,7 +158,6 @@ def remove_document(doc_id: str, user: dict = Depends(get_current_user)):
     delete_document(doc_id)
     for f in glob.glob(os.path.join("uploads", f"{doc_id}_*")):
         os.remove(f)
-    remove_assignment(doc_id)
     documents_db.delete(doc_id)
     return {"deleted": doc_id}
 
@@ -166,28 +176,33 @@ def document_entities(doc_id: str, user: dict = Depends(get_current_user)):
 
 
 class CustomEntityRequest(BaseModel):
-    entities: list[str]          # e.g. ["invoice number", "vessel name"]
-    threshold: float = 0.4       # lower = finds more, higher = stricter
+    entities: list[str]          #e.g. ["invoice number", "vessel name"]
+    threshold: float = 0.4       #lower = finds more, higher = stricter
 
 
 @app.post("/documents/{doc_id}/custom-entities")
 def custom_entities_endpoint(
     doc_id: str, req: CustomEntityRequest, user: dict = Depends(get_current_user)
 ):
-    doc = get_document(doc_id, user)
+    doc = get_document(doc_id, user)          #any member of the department may extract
     chunks = get_chunks(doc_id)
     if not chunks:
         raise HTTPException(404, "Document not found.")
 
     start = time.time()
     result = extract_custom_entities(chunks, req.entities, req.threshold)
-    merged = {**doc.get("custom", {}), **result}
-    requested = sorted(set(doc.get("custom_requested", [])) | set(req.entities))
-    documents_db.update(doc_id, {"custom": merged, "custom_requested": requested})
+
+    #only the uploader's extractions are saved on the document.
+    saved = doc.get("uploaded_by") == user["uid"]
+    if saved:
+        merged = {**doc.get("custom", {}), **result}
+        requested = sorted(set(doc.get("custom_requested", [])) | set(req.entities))
+        documents_db.update(doc_id, {"custom": merged, "custom_requested": requested})
     return {
         "doc_id": doc_id,
         "requested": req.entities,
         "results": result,
+        "saved": saved,
         "seconds": round(time.time() - start, 2),
     }
 
@@ -206,9 +221,9 @@ def semantic_search(q: str, k: int = 5, user: dict = Depends(get_current_user)):
 
 class ChatRequest(BaseModel):
     question: str
-    doc_id: str | None = None     # search one document only
-    folder: str | None = None     # or search one folder only
-    k: int = 5                    # how many chunks to read
+    doc_id: str | None = None     #search one document only
+    folder: str | None = None     #or search one folder only
+    k: int = 5                    #how many chunks to read
 
 
 @app.post("/chat")
@@ -219,10 +234,14 @@ def chat(req: ChatRequest, user: dict = Depends(get_current_user)):
 
     doc_ids = None
     if req.doc_id:
-        get_document(req.doc_id, user)      # must be a document of this department
+        get_document(req.doc_id, user)      #must be a document of this department
         doc_ids = [req.doc_id]
     elif req.folder:
-        doc_ids = documents_in_folder(req.folder)
+        try:
+            get_folder(user["department_id"], req.folder)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        doc_ids = documents_in_folder(user["department_id"], req.folder)
 
     start = time.time()
     try:
@@ -233,7 +252,7 @@ def chat(req: ChatRequest, user: dict = Depends(get_current_user)):
     return result
 
 
-# ---------- Folders (the folder list itself is still shared; it moves to Firestore next) ----------
+#folders (set per department)
 class FolderRequest(BaseModel):
     name: str
     description: str = ""
@@ -253,20 +272,20 @@ class AssignRequest(BaseModel):
 @app.post("/folders")
 def create_folder(req: FolderRequest, user: dict = Depends(get_current_user)):
     try:
-        return add_folder(req.name, req.description, req.keywords)
+        return add_folder(user["department_id"], req.name, req.description, req.keywords)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
 
 @app.get("/folders")
 def folders(user: dict = Depends(get_current_user)):
-    return list_folders()
+    return list_folders(user["department_id"])
 
 
 @app.put("/folders/{name}")
 def edit_folder(name: str, req: FolderUpdate, user: dict = Depends(get_current_user)):
     try:
-        return update_folder(name, req.name, req.description, req.keywords)
+        return update_folder(user["department_id"], name, req.name, req.description, req.keywords)
     except LookupError as e:
         raise HTTPException(404, str(e))
     except ValueError as e:
@@ -275,14 +294,14 @@ def edit_folder(name: str, req: FolderUpdate, user: dict = Depends(get_current_u
 
 @app.delete("/folders/{name}")
 def remove_folder(name: str, user: dict = Depends(get_current_user)):
-    if not delete_folder(name):
+    if not delete_folder(user["department_id"], name):
         raise HTTPException(404, "Folder not found.")
     return {"deleted": name}
 
 
 @app.get("/folders/{name}/documents")
 def folder_documents(name: str, user: dict = Depends(get_current_user)):
-    ids = set(documents_in_folder(name))
+    ids = set(documents_in_folder(user["department_id"], name))
     return [d for d in documents_db.list_for_department(user["department_id"]) if d["doc_id"] in ids]
 
 
@@ -291,7 +310,7 @@ def suggest(doc_id: str, user: dict = Depends(get_current_user)):
     """Suggestion only. Nothing is filed until the uploader confirms."""
     get_document(doc_id, user)
     try:
-        return suggest_folders(doc_id)
+        return suggest_folders(doc_id, user["department_id"])
     except LookupError as e:
         raise HTTPException(404, str(e))
 
@@ -301,14 +320,13 @@ def confirm_folder(doc_id: str, req: AssignRequest, user: dict = Depends(get_cur
     doc = get_document(doc_id, user)
     require_uploader(doc, user)
     try:
-        folder = assign(doc_id, req.folder)
+        folder = assign(user["department_id"], doc_id, req.folder)
     except LookupError as e:
         raise HTTPException(404, str(e))
-    documents_db.update(doc_id, {"folder": folder})
     return {"doc_id": doc_id, "folder": folder}
 
 
 @app.get("/documents/{doc_id}/folder")
 def document_folder(doc_id: str, user: dict = Depends(get_current_user)):
-    get_document(doc_id, user)
-    return {"doc_id": doc_id, "folder": get_assignment(doc_id)}
+    doc = get_document(doc_id, user)
+    return {"doc_id": doc_id, "folder": doc.get("folder")}

@@ -1,0 +1,14 @@
+#firebase
+FIREBASE_KEY_PATH=secrets/firebase-key.json
+FIREBASE_WEB_API_KEY=
+
+#chat model: "ollama" (local, default) or "anthropic"
+CDS_LLM=ollama
+OLLAMA_MODEL=llama3.2
+
+#only needed when CDS_LLM=anthropic
+ANTHROPIC_API_KEY=
+ANTHROPIC_MODEL=claude-haiku-5-5
+
+#optional: model for custom entity extraction
+CDS_NER_MODEL=urchade/gliner_medium-v2.1

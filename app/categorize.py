@@ -1,34 +1,39 @@
-import json
-import os
+import hashlib
 
 import numpy as np
+from firebase_admin import firestore
+from google.api_core.exceptions import AlreadyExists
 
+from app import documents_db
+from app.firebase_client import get_db
 from app.vectorstore import collection, model
 
-FOLDERS_FILE = "folders.json"
-ASSIGNMENTS_FILE = "assignments.json"
-MIN_SCORE = 0.25      # below this, no folder is suggested (tune on your own documents)
-TOP_CHUNKS = 3        # a folder is scored on the document's best matching chunks
+MIN_SCORE = 0.25      #below this, no folder is suggested 
+TOP_CHUNKS = 3        #a folder is scored on the document's best matching chunks
+MIN_DESCRIPTION = 10  #a folder needs a real description, because suggestions depend on it
 
 
-def _load(path: str, default):
-    if not os.path.exists(path):
-        return default
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+#storage layout
+#one folder set per department
+#the folder name a document is filed under
+def _norm(name: str) -> str:
+    return " ".join(name.lower().replace("&", " and ").split())
 
 
-def _save(path: str, data) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+def _folder_id(name: str) -> str:
+    return hashlib.sha1(_norm(name).encode("utf-8")).hexdigest()[:20]
 
 
-#folders
-MIN_DESCRIPTION = 10   #a folder needs a real description, because suggestions depend on it
+def _folders_col(department_id: str):
+    return get_db().collection("departments").document(department_id).collection("folders")
 
 
-def list_folders() -> list[dict]:
-    return _load(FOLDERS_FILE, [])
+def _public(record: dict) -> dict:
+    return {
+        "name": record["name"],
+        "description": record.get("description", ""),
+        "keywords": record.get("keywords", []),
+    }
 
 
 def _check_description(description: str) -> str:
@@ -45,72 +50,96 @@ def _clean_keywords(keywords) -> list[str]:
     return [k.strip() for k in (keywords or []) if k.strip()]
 
 
-def add_folder(name: str, description: str = "", keywords: list[str] | None = None) -> dict:
+#folders
+def list_folders(department_id: str) -> list[dict]:
+    items = [_public(s.to_dict()) for s in _folders_col(department_id).stream()]
+    return sorted(items, key=lambda f: f["name"].lower())
+
+
+def get_folder(department_id: str, name: str) -> dict:
+    snap = _folders_col(department_id).document(_folder_id(name)).get()
+    if not snap.exists:
+        raise LookupError("Folder not found.")
+    return _public(snap.to_dict())
+
+
+def add_folder(
+    department_id: str, name: str, description: str = "", keywords: list[str] | None = None
+) -> dict:
     name = name.strip()
     if not name:
         raise ValueError("Folder name cannot be empty.")
-    description = _check_description(description)
-    folders = list_folders()
-    if any(f["name"].lower() == name.lower() for f in folders):
+    folder = {
+        "name": name,
+        "description": _check_description(description),
+        "keywords": _clean_keywords(keywords),
+    }
+    try:
+        _folders_col(department_id).document(_folder_id(name)).create(
+            {**folder, "created_at": firestore.SERVER_TIMESTAMP}
+        )
+    except AlreadyExists:
         raise ValueError("A folder with this name already exists.")
-    folder = {"name": name, "description": description, "keywords": _clean_keywords(keywords)}
-    folders.append(folder)
-    _save(FOLDERS_FILE, folders)
     return folder
 
 
 def update_folder(
+    department_id: str,
     name: str,
     new_name: str | None = None,
     description: str | None = None,
     keywords: list[str] | None = None,
 ) -> dict:
-    """Rename a folder or change its description or keywords. Filed documents follow a rename."""
-    folders = list_folders()
-    folder = next((f for f in folders if f["name"].lower() == name.strip().lower()), None)
-    if folder is None:
+    col = _folders_col(department_id)
+    old_ref = col.document(_folder_id(name))
+    snap = old_ref.get()
+    if not snap.exists:
         raise LookupError("Folder not found.")
-    old_name = folder["name"]
+    current = snap.to_dict()
+    old_name = current["name"]
 
+    changes = {}
     if new_name is not None:
         new_name = new_name.strip()
         if not new_name:
             raise ValueError("Folder name cannot be empty.")
-        if new_name.lower() != old_name.lower() and any(
-            f["name"].lower() == new_name.lower() for f in folders
-        ):
-            raise ValueError("A folder with this name already exists.")
-        folder["name"] = new_name
+        changes["name"] = new_name
     if description is not None:
-        folder["description"] = _check_description(description)
+        changes["description"] = _check_description(description)
     if keywords is not None:
-        folder["keywords"] = _clean_keywords(keywords)
-    _save(FOLDERS_FILE, folders)
+        changes["keywords"] = _clean_keywords(keywords)
+    updated = {**current, **changes}
 
-    if folder["name"] != old_name:
-        assignments = _load(ASSIGNMENTS_FILE, {})
-        for doc_id, filed in assignments.items():
-            if filed.lower() == old_name.lower():
-                assignments[doc_id] = folder["name"]
-        _save(ASSIGNMENTS_FILE, assignments)
-    return folder
+    new_ref = col.document(_folder_id(updated["name"]))
+    if new_ref.id == old_ref.id:                 #same folder 
+        if changes:
+            old_ref.update(changes)
+    else:                                        #real rename: the id changes, so move the record
+        if new_ref.get().exists:
+            raise ValueError("A folder with this name already exists.")
+        batch = get_db().batch()
+        batch.create(new_ref, updated)
+        batch.delete(old_ref)
+        batch.commit()
+
+    if updated["name"] != old_name:
+        documents_db.retag_folder(department_id, old_name, updated["name"])
+    return _public(updated)
 
 
-def delete_folder(name: str) -> bool:
-    folders = list_folders()
-    kept = [f for f in folders if f["name"].lower() != name.lower()]
-    if len(kept) == len(folders):
+def delete_folder(department_id: str, name: str) -> bool:
+    ref = _folders_col(department_id).document(_folder_id(name))
+    snap = ref.get()
+    if not snap.exists:
         return False
-    _save(FOLDERS_FILE, kept)
-    assignments = _load(ASSIGNMENTS_FILE, {})
-    _save(ASSIGNMENTS_FILE, {d: f for d, f in assignments.items() if f.lower() != name.lower()})
+    ref.delete()
+    documents_db.retag_folder(department_id, snap.to_dict()["name"], None)   # un-file its documents
     return True
 
 
-# ---------- Suggestions ----------
-def suggest_folders(doc_id: str, top_k: int = 3) -> dict:
-    """Rank folders for a document. Changes nothing: the user must confirm."""
-    folders = list_folders()
+#suggestions
+def suggest_folders(doc_id: str, department_id: str, top_k: int = 3) -> dict:
+    folders = list_folders(department_id)
     if not folders:
         return {"suggested": None, "suggestions": [], "note": "No folders defined yet."}
 
@@ -125,9 +154,9 @@ def suggest_folders(doc_id: str, top_k: int = 3) -> dict:
     folder_text = [f"{f['name']}. {f['description']}".strip() for f in folders]
     folder_vecs = np.array(model.encode(folder_text, normalize_embeddings=True), dtype=float)
 
-    sims = chunks @ folder_vecs.T                         # chunks x folders
+    sims = chunks @ folder_vecs.T                         #chunks x folders
     k = min(TOP_CHUNKS, sims.shape[0])
-    scores = np.sort(sims, axis=0)[-k:].mean(axis=0)      # mean of the best k chunks
+    scores = np.sort(sims, axis=0)[-k:].mean(axis=0)      #mean of the best k chunks
 
     text = " ".join(res["documents"]).lower()
     ranked = []
@@ -151,35 +180,23 @@ def suggest_folders(doc_id: str, top_k: int = 3) -> dict:
     }
 
 
-#confirmed assignments
-def _norm(name: str) -> str:
-    """Compare names ignoring case, extra spaces and '&' vs 'and'."""
-    return " ".join(name.lower().replace("&", " and ").split())
-
-
-def assign(doc_id: str, folder_name: str) -> str:
-    folders = list_folders()
-    folder = next((f for f in folders if _norm(f["name"]) == _norm(folder_name)), None)
-    if folder is None:
-        names = ", ".join(repr(f["name"]) for f in folders) or "none created yet"
+#filing
+def assign(department_id: str, doc_id: str, folder_name: str) -> str:
+    try:
+        folder = get_folder(department_id, folder_name)
+    except LookupError:
+        names = ", ".join(repr(f["name"]) for f in list_folders(department_id)) or "none created yet"
         raise LookupError(f"Folder not found: you sent {folder_name!r}. Available: {names}")
-    if not collection.get(where={"doc_id": doc_id}, limit=1)["ids"]:
+    doc = documents_db.get(doc_id)
+    if doc is None or doc.get("department_id") != department_id:
         raise LookupError("Document not found.")
-    assignments = _load(ASSIGNMENTS_FILE, {})
-    assignments[doc_id] = folder["name"]
-    _save(ASSIGNMENTS_FILE, assignments)
+    documents_db.update(doc_id, {"folder": folder["name"]})
     return folder["name"]
 
 
-def get_assignment(doc_id: str):
-    return _load(ASSIGNMENTS_FILE, {}).get(doc_id)
-
-
-def remove_assignment(doc_id: str) -> None:
-    assignments = _load(ASSIGNMENTS_FILE, {})
-    if assignments.pop(doc_id, None) is not None:
-        _save(ASSIGNMENTS_FILE, assignments)
-
-
-def documents_in_folder(folder_name: str) -> list[str]:
-    return [d for d, f in _load(ASSIGNMENTS_FILE, {}).items() if f.lower() == folder_name.lower()]
+def documents_in_folder(department_id: str, folder_name: str) -> list[str]:
+    try:
+        folder = get_folder(department_id, folder_name)
+    except LookupError:
+        return []
+    return documents_db.ids_in_folder(department_id, folder["name"])

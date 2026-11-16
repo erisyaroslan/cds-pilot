@@ -23,25 +23,76 @@ def _save(path: str, data) -> None:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
-# ---------- Folders ----------
+#folders
+MIN_DESCRIPTION = 10   #a folder needs a real description, because suggestions depend on it
+
+
 def list_folders() -> list[dict]:
     return _load(FOLDERS_FILE, [])
+
+
+def _check_description(description: str) -> str:
+    description = description.strip()
+    if len(description) < MIN_DESCRIPTION:
+        raise ValueError(
+            "Please describe what this folder holds (for example: "
+            "'Invoices, receipts and payment records'). Suggestions depend on it."
+        )
+    return description
+
+
+def _clean_keywords(keywords) -> list[str]:
+    return [k.strip() for k in (keywords or []) if k.strip()]
 
 
 def add_folder(name: str, description: str = "", keywords: list[str] | None = None) -> dict:
     name = name.strip()
     if not name:
         raise ValueError("Folder name cannot be empty.")
+    description = _check_description(description)
     folders = list_folders()
     if any(f["name"].lower() == name.lower() for f in folders):
         raise ValueError("A folder with this name already exists.")
-    folder = {
-        "name": name,
-        "description": description.strip(),
-        "keywords": [k.strip() for k in (keywords or []) if k.strip()],
-    }
+    folder = {"name": name, "description": description, "keywords": _clean_keywords(keywords)}
     folders.append(folder)
     _save(FOLDERS_FILE, folders)
+    return folder
+
+
+def update_folder(
+    name: str,
+    new_name: str | None = None,
+    description: str | None = None,
+    keywords: list[str] | None = None,
+) -> dict:
+    """Rename a folder or change its description or keywords. Filed documents follow a rename."""
+    folders = list_folders()
+    folder = next((f for f in folders if f["name"].lower() == name.strip().lower()), None)
+    if folder is None:
+        raise LookupError("Folder not found.")
+    old_name = folder["name"]
+
+    if new_name is not None:
+        new_name = new_name.strip()
+        if not new_name:
+            raise ValueError("Folder name cannot be empty.")
+        if new_name.lower() != old_name.lower() and any(
+            f["name"].lower() == new_name.lower() for f in folders
+        ):
+            raise ValueError("A folder with this name already exists.")
+        folder["name"] = new_name
+    if description is not None:
+        folder["description"] = _check_description(description)
+    if keywords is not None:
+        folder["keywords"] = _clean_keywords(keywords)
+    _save(FOLDERS_FILE, folders)
+
+    if folder["name"] != old_name:
+        assignments = _load(ASSIGNMENTS_FILE, {})
+        for doc_id, filed in assignments.items():
+            if filed.lower() == old_name.lower():
+                assignments[doc_id] = folder["name"]
+        _save(ASSIGNMENTS_FILE, assignments)
     return folder
 
 
@@ -100,11 +151,18 @@ def suggest_folders(doc_id: str, top_k: int = 3) -> dict:
     }
 
 
-# ---------- Confirmed assignments ----------
+#confirmed assignments
+def _norm(name: str) -> str:
+    """Compare names ignoring case, extra spaces and '&' vs 'and'."""
+    return " ".join(name.lower().replace("&", " and ").split())
+
+
 def assign(doc_id: str, folder_name: str) -> str:
-    folder = next((f for f in list_folders() if f["name"].lower() == folder_name.lower()), None)
+    folders = list_folders()
+    folder = next((f for f in folders if _norm(f["name"]) == _norm(folder_name)), None)
     if folder is None:
-        raise LookupError("Folder not found.")
+        names = ", ".join(repr(f["name"]) for f in folders) or "none created yet"
+        raise LookupError(f"Folder not found: you sent {folder_name!r}. Available: {names}")
     if not collection.get(where={"doc_id": doc_id}, limit=1)["ids"]:
         raise LookupError("Document not found.")
     assignments = _load(ASSIGNMENTS_FILE, {})

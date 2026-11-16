@@ -21,8 +21,12 @@ def build_context(chunks: list[dict]) -> str:
     )
 
 
-def answer_question(question: str, doc_ids: list[str] | None = None, k: int = 5) -> dict:
-    chunks = [c for c in search_chunks(question, k, doc_ids) if c["score"] >= MIN_SCORE]
+def answer_question(
+    question: str, department_id: str, doc_ids: list[str] | None = None, k: int = 5
+) -> dict:
+    chunks = [
+        c for c in search_chunks(question, department_id, k, doc_ids) if c["score"] >= MIN_SCORE
+    ]
     if not chunks:
         #not relevant: do not call the model at all, avoid misinformation
         return {"answer": NOT_FOUND, "sources": [], "used_model": False}

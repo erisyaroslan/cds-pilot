@@ -7,6 +7,7 @@ import uuid
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
+from fastapi.middleware.cors import CORSMiddleware
 
 from app import documents_db
 from app.auth_routes import get_current_user
@@ -22,6 +23,17 @@ from app.rag import answer_question
 from app.vectorstore import add_document, delete_document, get_chunks, search
 
 app = FastAPI(title="Cognitive Document System - Pilot")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(auth_router)
 os.makedirs("uploads", exist_ok=True)
 MAX_UPLOAD_MB = 20

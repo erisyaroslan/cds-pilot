@@ -1,0 +1,85 @@
+
+@import "tailwindcss";
+
+/* Enable class-based dark mode in Tailwind v4 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+
+  --background: #F9FAFB;
+  --foreground: #30343B;
+  --surface: #FFFFFF;
+  --surface-hover: #F3F4F6;
+  --muted-foreground: #747983;
+  --border: #E7E9ED;
+
+  --primary: #34373D;
+  --primary-foreground: #FFFFFF;
+  --primary-gradient: linear-gradient(
+    120deg,
+    #34373D,
+    #60646C
+  );
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: #181A1E;
+  --foreground: #F2F3F5;
+  --surface: #262A30;
+  --surface-hover: #343941;
+  --muted-foreground: #AEB4BD;
+  --border: #3B4048;
+
+  --primary: #E2E3E6;
+  --primary-foreground: #24272D;
+  --primary-gradient: linear-gradient(
+    120deg,
+    #E2E3E6,
+    #AEB2BA
+  );
+}
+
+/* Expose semantic colors to Tailwind v4 */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+}
+
+@layer base {
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    transition:
+      color 200ms ease,
+      background-color 200ms ease,
+      border-color 200ms ease;
+  }
+}
+
+/* Reusable gradient for primary actions */
+.btn-gradient {
+  background: var(--primary-gradient);
+  color: var(--primary-foreground);
+}
+
+.btn-gradient:hover {
+  filter: brightness(1.08);
+}

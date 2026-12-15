@@ -1,599 +1,425 @@
-
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import Sidebar from '../components/layout/Sidebar';
-import Header from '../components/layout/Header';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Folder,
-  FileText,
-  Upload,
-  Trash2,
-  Search,
-  RefreshCw,
-  FolderOpen,
-  X,
   AlertCircle,
-  LoaderCircle,
+  Download,
+  ExternalLink,
+  FileText,
   Files,
-  FilePlus2,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  LoaderCircle,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import AppLayout from '../components/layout/AppLayout';
+import PageHeader from '../components/layout/PageHeader';
+import FileBadge from '../components/documents/FileBadge';
+import CreateFolderForm from '../components/documents/CreateFolderForm';
+import Modal from '../components/Modal';
 import apiClient from '../lib/api';
+import formatDate from '../lib/formatDate';
+import { fileTypeLabel } from '../lib/fileType';
+import { canPreview, openDocument } from '../lib/openDocument';
+import { FEATURE_TONES } from '../lib/tones';
 
-const formatDate = (value) => {
-  if (!value) return '—';
+const ALL = 'all';
+const UNFILED = 'unfiled';
 
-  let date;
-
-  if (typeof value === 'object') {
-    const seconds = value._seconds ?? value.seconds;
-
-    date = seconds
-      ? new Date(seconds * 1000)
-      : new Date(value);
-  } else if (typeof value === 'number') {
-    date = new Date(value < 1000000000000 ? value * 1000 : value);
-  } else {
-    date = new Date(value);
-  }
-
-  return Number.isNaN(date.getTime())
-    ? '—'
-    : date.toLocaleDateString(undefined, {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      });
-};
+const FolderNavItem = ({ active, icon: Icon, tone, label, count, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-current={active ? 'true' : undefined}
+    className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-xl px-2.5 py-2 text-left text-sm transition-colors lg:w-full lg:shrink ${
+      active
+        ? 'bg-surface-hover font-semibold text-foreground'
+        : 'text-muted-foreground hover:bg-surface-hover/60 hover:text-foreground'
+    }`}
+  >
+    <span className={`${tone} tone-tile flex h-7 w-7 shrink-0 items-center justify-center rounded-lg`}>
+      <Icon size={14} />
+    </span>
+    <span className="min-w-0 truncate lg:flex-1">{label}</span>
+    {count != null && <span className="text-xs tabular-nums text-muted-foreground">{count}</span>}
+  </button>
+);
 
 const DocumentsPage = () => {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const view = params.get('view') || ALL;
+
   const [folders, setFolders] = useState([]);
   const [documents, setDocuments] = useState([]);
-  const [folderDocuments, setFolderDocuments] = useState([]);
-  const [selectedFolder, setSelectedFolder] = useState(null);
-
   const [loading, setLoading] = useState(true);
-  const [folderLoading, setFolderLoading] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
-
-  const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState(null);
+  const [filter, setFilter] = useState('');
+  const [openingId, setOpeningId] = useState(null);
+  const [deleting, setDeleting] = useState(null); // document waiting for confirmation
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [creatingFolder, setCreatingFolder] = useState(false);
 
-  useEffect(() => {
-    fetchData();
+  const applyData = useCallback(([foldersRes, docsRes]) => {
+    setFolders(Array.isArray(foldersRes.data) ? foldersRes.data : []);
+    setDocuments(Array.isArray(docsRes.data) ? docsRes.data : []);
   }, []);
 
-  // Fetch all folders and documents
-  const fetchData = async () => {
+  const fetchAll = () => Promise.all([apiClient.get('/folders'), apiClient.get('/documents')]);
+
+  useEffect(() => {
+    fetchAll()
+      .then(applyData)
+      .catch(() => setError('Unable to load documents. Please try again.'))
+      .finally(() => setLoading(false));
+  }, [applyData]);
+
+  const refresh = () => {
     setLoading(true);
     setError(null);
-
-    try {
-      const [foldersRes, docsRes] = await Promise.all([
-        apiClient.get('/folders'),
-        apiClient.get('/documents'),
-      ]);
-
-      setFolders(
-        Array.isArray(foldersRes.data) ? foldersRes.data : []
-      );
-
-      setDocuments(
-        Array.isArray(docsRes.data) ? docsRes.data : []
-      );
-
-      setSelectedFolder(null);
-      setFolderDocuments([]);
-      setSearchQuery('');
-    } catch (err) {
-      console.error('Failed to fetch data:', err);
-      setError('Unable to load documents. Please try again.');
-    } finally {
-      setLoading(false);
-    }
+    fetchAll()
+      .then(applyData)
+      .catch(() => setError('Unable to load documents. Please try again.'))
+      .finally(() => setLoading(false));
   };
 
-  // Select a folder
-  const handleFolderClick = async (folderName) => {
-    setSelectedFolder(folderName);
-    setSearchQuery('');
+  const selectView = (next) => {
+    setFilter('');
+    setParams(next === ALL ? {} : { view: next });
+  };
+
+  const handleOpen = async (doc) => {
+    setOpeningId(doc.doc_id);
     setError(null);
-    setFolderLoading(true);
-
     try {
-      const res = await apiClient.get(
-        `/folders/${encodeURIComponent(folderName)}/documents`
-      );
-
-      setFolderDocuments(
-        Array.isArray(res.data) ? res.data : []
-      );
+      await openDocument(doc.doc_id, doc.filename);
     } catch (err) {
-      console.error('Failed to fetch folder documents:', err);
-      setFolderDocuments([]);
-      setError('Unable to load this folder. Please try again.');
+      setError(err.message);
     } finally {
-      setFolderLoading(false);
+      setOpeningId(null);
     }
   };
 
-  // Return to unfiled documents
-  const handleAllDocuments = () => {
-    setSelectedFolder(null);
-    setFolderDocuments([]);
-    setSearchQuery('');
-    setError(null);
-  };
-
-  // Delete a document
-  const handleDelete = async (docId) => {
-    if (!window.confirm('Are you sure you want to delete this document?')) {
-      return;
-    }
-
-    setDeletingId(docId);
-    setError(null);
-
+  const confirmDelete = async () => {
+    setDeletingBusy(true);
     try {
-      await apiClient.delete(`/documents/${docId}`);
-
-      setDocuments((prev) =>
-        prev.filter((doc) => doc.doc_id !== docId)
-      );
-
-      setFolderDocuments((prev) =>
-        prev.filter((doc) => doc.doc_id !== docId)
-      );
+      await apiClient.delete(`/documents/${deleting.doc_id}`);
+      setDocuments((prev) => prev.filter((d) => d.doc_id !== deleting.doc_id));
+      setDeleting(null);
     } catch (err) {
-      console.error('Failed to delete document:', err);
-      setError(
-        'Failed to delete document. You can only delete documents you uploaded.'
-      );
+      setError(err.response?.data?.detail || 'Unable to delete this document.');
+      setDeleting(null);
     } finally {
-      setDeletingId(null);
+      setDeletingBusy(false);
     }
   };
 
-  // Current document list
-  const currentDocuments = selectedFolder
-    ? folderDocuments
-    : documents.filter((doc) => !doc.folder);
+  const countIn = (name) => documents.filter((d) => d.folder === name).length;
+  const unfiledCount = documents.filter((d) => !d.folder).length;
 
-  // Search within the current list
-  const filteredDocs = currentDocuments.filter((doc) =>
-    (doc.filename || '')
-      .toLowerCase()
-      .includes(searchQuery.toLowerCase().trim())
-  );
+  const inView =
+    view === ALL
+      ? documents
+      : view === UNFILED
+        ? documents.filter((d) => !d.folder)
+        : documents.filter((d) => d.folder === view);
+  const term = filter.trim().toLowerCase();
+  const visible = inView.filter((d) => (d.filename || '').toLowerCase().includes(term));
 
-  const unfiledCount = documents.filter(
-    (doc) => !doc.folder
-  ).length;
+  const viewTitle = view === ALL ? 'All documents' : view === UNFILED ? 'Unfiled documents' : view;
+  const activeFolder = folders.find((f) => f.name === view);
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <Sidebar />
+    <AppLayout>
+      <PageHeader
+        title="Documents"
+        description="Browse, open and organise your department's documents."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={loading}
+              className="btn btn-secondary px-3"
+              title="Refresh"
+              aria-label="Refresh"
+            >
+              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <button type="button" onClick={() => setCreatingFolder(true)} className="btn btn-secondary">
+              <FolderPlus size={16} />
+              New folder
+            </button>
+            <Link to="/upload" className="btn btn-primary">
+              <Upload size={16} />
+              Upload document
+            </Link>
+          </>
+        }
+      />
 
-      <div className="ml-64 min-w-0">
-        <Header />
+      {error && (
+        <div className="animate-fade-in mb-6 flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
+          <AlertCircle size={18} className="shrink-0" />
+          <p className="flex-1">{error}</p>
+          <button type="button" onClick={() => setError(null)} aria-label="Dismiss" className="opacity-70 hover:opacity-100">
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
-        <main className="px-8 py-8">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[240px_1fr]">
+        {/* Folder navigation */}
+        <aside className="min-w-0 lg:sticky lg:top-24 lg:self-start">
+          <nav
+            aria-label="Folders"
+            className="flex gap-1 overflow-x-auto rounded-2xl border border-border bg-surface p-2 shadow-sm lg:flex-col lg:overflow-visible"
+          >
+            <FolderNavItem
+              active={view === ALL}
+              icon={Files}
+              tone={FEATURE_TONES.documents}
+              label="All documents"
+              count={loading ? null : documents.length}
+              onClick={() => selectView(ALL)}
+            />
+            <FolderNavItem
+              active={view === UNFILED}
+              icon={FolderOpen}
+              tone={FEATURE_TONES.unfiled}
+              label="Unfiled"
+              count={loading ? null : unfiledCount}
+              onClick={() => selectView(UNFILED)}
+            />
 
-          {/* Page Heading */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-            <div>
-              <div className="flex items-center gap-2 text-sm text-muted-foreground mb-2">
-                <Files size={15} />
-                <span>Document Management</span>
-              </div>
-
-              <h1 className="text-2xl font-semibold tracking-tight mb-2">
-                Documents
-              </h1>
-
-              <p className="text-sm text-muted-foreground">
-                Organise, manage and access your department's documents.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={fetchData}
-                disabled={loading}
-                className="h-10 w-10 flex items-center justify-center rounded-lg border border-border bg-surface hover:bg-surface-hover transition-colors disabled:opacity-50"
-                title="Refresh documents"
-              >
-                <RefreshCw
-                  size={16}
-                  className={loading ? 'animate-spin' : ''}
-                />
-              </button>
-
-              <Link
-                to="/upload"
-                className="btn-gradient inline-flex items-center gap-2 h-10 px-4 rounded-lg text-sm font-medium"
-              >
-                <Upload size={16} />
-                Upload Document
-              </Link>
-            </div>
-          </div>
-
-          {/* Error Message */}
-          {error && (
-            <div className="mb-6 p-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/20 flex items-start gap-3">
-              <AlertCircle
-                size={18}
-                className="text-red-600 dark:text-red-400 shrink-0 mt-0.5"
+            <p className="hidden px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground lg:block">
+              Folders
+            </p>
+            {folders.map((folder) => (
+              <FolderNavItem
+                key={folder.name}
+                active={view === folder.name}
+                icon={Folder}
+                tone={FEATURE_TONES.folders}
+                label={folder.name}
+                count={loading ? null : countIn(folder.name)}
+                onClick={() => selectView(folder.name)}
               />
+            ))}
+            {!loading && folders.length === 0 && (
+              <p className="hidden px-3 py-2 text-xs text-muted-foreground lg:block">No folders yet.</p>
+            )}
 
-              <p className="text-sm text-red-600 dark:text-red-400 flex-1">
-                {error}
-              </p>
-
-              <button
-                type="button"
-                onClick={() => setError(null)}
-                className="text-red-500 hover:text-red-700"
-                aria-label="Dismiss error"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          )}
-
-          {/* Statistics */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
-            <div className="bg-surface border border-border rounded-xl p-5 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
-                <div className="w-10 h-10 rounded-xl bg-surface-hover flex items-center justify-center">
-                  <Files size={19} className="text-muted-foreground" />
-                </div>
-              </div>
-
-              <p className="text-2xl font-semibold tabular-nums">
-                {loading ? '—' : documents.length}
-              </p>
-
-              <p className="text-sm text-muted-foreground mt-1">
-                Total Documents
-              </p>
-            </div>
-
-            <div className="bg-surface border border-border rounded-xl p-5 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
-                <div className="w-10 h-10 rounded-xl bg-surface-hover flex items-center justify-center">
-                  <Folder size={19} className="text-muted-foreground" />
-                </div>
-              </div>
-
-              <p className="text-2xl font-semibold tabular-nums">
-                {loading ? '—' : folders.length}
-              </p>
-
-              <p className="text-sm text-muted-foreground mt-1">
-                Total Folders
-              </p>
-            </div>
-
-            <div className="bg-surface border border-border rounded-xl p-5 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
-                <div className="w-10 h-10 rounded-xl bg-surface-hover flex items-center justify-center">
-                  <FilePlus2 size={19} className="text-muted-foreground" />
-                </div>
-              </div>
-
-              <p className="text-2xl font-semibold tabular-nums">
-                {loading ? '—' : unfiledCount}
-              </p>
-
-              <p className="text-sm text-muted-foreground mt-1">
-                Unfiled Documents
-              </p>
-            </div>
-          </div>
-
-          {/* Folders Section */}
-          <section className="mb-9">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h2 className="text-base font-semibold">
-                  Folders
-                </h2>
-
-                <p className="text-xs text-muted-foreground mt-1">
-                  Browse documents by folder
-                </p>
-              </div>
-
-              <span className="text-xs text-muted-foreground">
-                {folders.length} folder{folders.length !== 1 ? 's' : ''}
+            <button
+              type="button"
+              onClick={() => setCreatingFolder(true)}
+              className="flex shrink-0 items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-muted-foreground transition-colors hover:bg-surface-hover/60 hover:text-foreground lg:mt-1"
+            >
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-dashed border-border">
+                <FolderPlus size={14} />
               </span>
+              New folder
+            </button>
+          </nav>
+        </aside>
+
+        {/* Document list */}
+        <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
+          <div className="flex flex-col gap-3 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <h2 className="truncate text-base font-semibold">{viewTitle}</h2>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {activeFolder?.description ||
+                  (view === UNFILED
+                    ? 'Not yet filed into a folder'
+                    : `${inView.length} document${inView.length !== 1 ? 's' : ''}`)}
+              </p>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-
-              {/* All Documents Card */}
-              <button
-                type="button"
-                onClick={handleAllDocuments}
-                className={`text-left bg-surface border rounded-xl p-4 transition-all hover:shadow-sm ${
-                  !selectedFolder
-                    ? 'border-foreground/40 ring-1 ring-foreground/10'
-                    : 'border-border hover:border-foreground/20'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-4">
-                  <div className="w-10 h-10 rounded-xl bg-surface-hover flex items-center justify-center">
-                    <FolderOpen
-                      size={20}
-                      className="text-muted-foreground"
-                    />
-                  </div>
-
-                  {!selectedFolder && (
-                    <span className="text-[10px] font-medium px-2 py-1 rounded-full bg-surface-hover">
-                      Selected
-                    </span>
-                  )}
-                </div>
-
-                <h3 className="text-sm font-semibold mb-1">
-                  Unfiled Documents
-                </h3>
-
-                <p className="text-xs text-muted-foreground">
-                  {loading ? 'Loading...' : `${unfiledCount} documents`}
-                </p>
-              </button>
-
-              {/* Dynamic Folder Cards */}
-              {folders.map((folder) => (
+            <div className="relative w-full sm:w-64">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="text"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter by name…"
+                aria-label="Filter documents by name"
+                className="h-9 w-full rounded-lg border border-border bg-background pl-9 pr-8 text-sm outline-none transition-all placeholder:text-muted-foreground/80 focus:border-muted-foreground/60 focus:ring-4 focus:ring-primary/5"
+              />
+              {filter && (
                 <button
-                  key={folder.name}
                   type="button"
-                  onClick={() => handleFolderClick(folder.name)}
-                  className={`text-left bg-surface border rounded-xl p-4 transition-all hover:shadow-sm ${
-                    selectedFolder === folder.name
-                      ? 'border-foreground/40 ring-1 ring-foreground/10'
-                      : 'border-border hover:border-foreground/20'
-                  }`}
+                  onClick={() => setFilter('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  aria-label="Clear filter"
                 >
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="w-10 h-10 rounded-xl bg-surface-hover flex items-center justify-center">
-                      <Folder
-                        size={20}
-                        className="text-muted-foreground"
-                      />
-                    </div>
-
-                    {selectedFolder === folder.name && (
-                      <span className="text-[10px] font-medium px-2 py-1 rounded-full bg-surface-hover">
-                        Selected
-                      </span>
-                    )}
-                  </div>
-
-                  <h3 className="text-sm font-semibold mb-1 truncate">
-                    {folder.name}
-                  </h3>
-
-                  <p className="text-xs text-muted-foreground line-clamp-2 min-h-8">
-                    {folder.description || 'No description available'}
-                  </p>
+                  <X size={14} />
                 </button>
-              ))}
-            </div>
-          </section>
-
-          {/* Documents Section */}
-          <section>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
-              <div>
-                <h2 className="text-base font-semibold">
-                  {selectedFolder
-                    ? `Documents in ${selectedFolder}`
-                    : 'Unfiled Documents'}
-                </h2>
-
-                <p className="text-xs text-muted-foreground mt-1">
-                  {selectedFolder
-                    ? 'Documents stored in this folder'
-                    : 'Documents that have not been assigned to a folder'}
-                </p>
-              </div>
-
-              <div className="relative w-full sm:w-72">
-                <Search
-                  size={16}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-                />
-
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search documents..."
-                  className="w-full h-10 pl-9 pr-9 rounded-lg border border-border bg-surface text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-foreground/10 focus:border-foreground/30"
-                />
-
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    aria-label="Clear search"
-                  >
-                    <X size={15} />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Documents Table */}
-            <div className="bg-surface border border-border rounded-xl shadow-sm overflow-hidden">
-
-              {loading || folderLoading ? (
-                <div className="p-14 text-center">
-                  <LoaderCircle
-                    size={26}
-                    className="animate-spin mx-auto mb-3 text-muted-foreground"
-                  />
-
-                  <p className="text-sm text-muted-foreground">
-                    Loading documents...
-                  </p>
-                </div>
-              ) : filteredDocs.length === 0 ? (
-                <div className="p-14 text-center">
-                  <div className="w-14 h-14 rounded-2xl bg-surface-hover flex items-center justify-center mx-auto mb-4">
-                    {searchQuery ? (
-                      <Search
-                        size={24}
-                        className="text-muted-foreground"
-                      />
-                    ) : (
-                      <FileText
-                        size={24}
-                        className="text-muted-foreground"
-                      />
-                    )}
-                  </div>
-
-                  <h3 className="text-sm font-semibold mb-2">
-                    {searchQuery
-                      ? 'No matching documents'
-                      : selectedFolder
-                        ? 'This folder is empty'
-                        : 'No unfiled documents'}
-                  </h3>
-
-                  <p className="text-sm text-muted-foreground max-w-sm mx-auto">
-                    {searchQuery
-                      ? 'Try searching with a different document name.'
-                      : selectedFolder
-                        ? 'There are currently no documents stored in this folder.'
-                        : 'Upload a document to get started with your document management system.'}
-                  </p>
-
-                  {!selectedFolder && !searchQuery && (
-                    <Link
-                      to="/upload"
-                      className="btn-gradient inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium mt-5"
-                    >
-                      <Upload size={15} />
-                      Upload Document
-                    </Link>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between px-5 py-4 border-b border-border">
-                    <p className="text-xs text-muted-foreground">
-                      Showing <span className="font-semibold text-foreground">{filteredDocs.length}</span> document
-                      {filteredDocs.length !== 1 ? 's' : ''}
-                    </p>
-                  </div>
-
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[720px]">
-                      <thead className="bg-surface-hover/70 border-b border-border">
-                        <tr>
-                          <th className="text-left px-5 py-3.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                            Filename
-                          </th>
-
-                          <th className="text-left px-5 py-3.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                            Uploaded By
-                          </th>
-
-                          <th className="text-left px-5 py-3.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                            Characters
-                          </th>
-
-                          <th className="text-left px-5 py-3.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                            Date Uploaded
-                          </th>
-
-                          <th className="text-right px-5 py-3.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                            Actions
-                          </th>
-                        </tr>
-                      </thead>
-
-                      <tbody className="divide-y divide-border">
-                        {filteredDocs.map((doc) => (
-                          <tr
-                            key={doc.doc_id}
-                            className="hover:bg-surface-hover/60 transition-colors"
-                          >
-                            <td className="px-5 py-4">
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-9 h-9 rounded-lg bg-surface-hover flex items-center justify-center shrink-0">
-                                  <FileText
-                                    size={17}
-                                    className="text-muted-foreground"
-                                  />
-                                </div>
-
-                                <div className="min-w-0">
-                                  <p className="text-sm font-medium text-foreground truncate max-w-[280px]">
-                                    {doc.filename || 'Untitled document'}
-                                  </p>
-
-                                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                                    {doc.folder || 'Unfiled'}
-                                  </p>
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="px-5 py-4 text-sm text-muted-foreground">
-                              {doc.uploaded_by_name || '—'}
-                            </td>
-
-                            <td className="px-5 py-4 text-sm text-muted-foreground tabular-nums">
-                              {doc.characters != null
-                                ? doc.characters.toLocaleString()
-                                : '—'}
-                            </td>
-
-                            <td className="px-5 py-4 text-sm text-muted-foreground whitespace-nowrap">
-                              {formatDate(doc.uploaded_at)}
-                            </td>
-
-                            <td className="px-5 py-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(doc.doc_id)}
-                                disabled={deletingId === doc.doc_id}
-                                className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-muted-foreground hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30 dark:hover:text-red-400 transition-colors disabled:opacity-40"
-                                title="Delete document"
-                                aria-label={`Delete ${doc.filename}`}
-                              >
-                                {deletingId === doc.doc_id ? (
-                                  <LoaderCircle
-                                    size={16}
-                                    className="animate-spin"
-                                  />
-                                ) : (
-                                  <Trash2 size={16} />
-                                )}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
               )}
             </div>
-          </section>
+          </div>
 
-        </main>
+          {loading ? (
+            <ul className="divide-y divide-border" aria-busy="true">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <li key={i} className="flex animate-pulse items-center gap-4 px-5 py-4">
+                  <div className="h-10 w-9 rounded-lg bg-surface-hover" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-3.5 w-1/2 rounded bg-surface-hover" />
+                    <div className="h-3 w-1/4 rounded bg-surface-hover" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : visible.length === 0 ? (
+            <div className="flex flex-col items-center px-6 py-16 text-center">
+              <div className={`${term ? FEATURE_TONES.search : FEATURE_TONES.documents} tone-tile mb-4 flex h-12 w-12 items-center justify-center rounded-xl`}>
+                {term ? <Search size={22} /> : <FileText size={22} />}
+              </div>
+              <p className="text-sm font-semibold">
+                {term ? 'No matching documents' : view === UNFILED ? 'Everything is filed' : 'No documents here yet'}
+              </p>
+              <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+                {term
+                  ? 'Try a different name, or use Semantic Search to search inside documents.'
+                  : view === UNFILED
+                    ? 'Every document has been filed into a folder.'
+                    : view === ALL
+                      ? 'Upload a document to get started.'
+                      : 'File a document into this folder from its Folder Recommendation tab.'}
+              </p>
+              {!term && view === ALL && (
+                <Link to="/upload" className="btn btn-primary mt-5">
+                  <Upload size={16} /> Upload document
+                </Link>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px]">
+                <thead>
+                  <tr className="border-b border-border text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <th className="px-5 py-3">Name</th>
+                    <th className="px-5 py-3">Uploaded by</th>
+                    <th className="px-5 py-3">Date</th>
+                    <th className="px-5 py-3 text-right">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {visible.map((doc) => {
+                    const ownDoc = doc.uploaded_by === user?.uid;
+                    return (
+                      <tr
+                        key={doc.doc_id}
+                        onClick={() => navigate(`/documents/${doc.doc_id}`)}
+                        className="group cursor-pointer transition-colors hover:bg-surface-hover/50"
+                      >
+                        <td className="px-5 py-3.5">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <FileBadge filename={doc.filename} />
+                            <div className="min-w-0">
+                              <Link
+                                to={`/documents/${doc.doc_id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="block max-w-[320px] truncate text-sm font-medium group-hover:underline"
+                              >
+                                {doc.filename || 'Untitled document'}
+                              </Link>
+                              <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                                <span className="font-medium">{fileTypeLabel(doc.filename)}</span>
+                                <span aria-hidden="true">·</span>
+                                {doc.folder || 'Unfiled'}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-5 py-3.5 text-sm text-muted-foreground">{doc.uploaded_by_name || '—'}</td>
+                        <td className="whitespace-nowrap px-5 py-3.5 text-sm text-muted-foreground">{formatDate(doc.uploaded_at)}</td>
+                        <td className="whitespace-nowrap px-5 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => handleOpen(doc)}
+                            disabled={openingId === doc.doc_id}
+                            className="btn-icon"
+                            title={canPreview(doc.filename) ? 'Open file' : 'Download file'}
+                            aria-label={`Open ${doc.filename}`}
+                          >
+                            {openingId === doc.doc_id ? (
+                              <LoaderCircle size={16} className="animate-spin" />
+                            ) : canPreview(doc.filename) ? (
+                              <ExternalLink size={16} />
+                            ) : (
+                              <Download size={16} />
+                            )}
+                          </button>
+                          {ownDoc && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleting(doc)}
+                              className="btn-icon hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                              title="Delete"
+                              aria-label={`Delete ${doc.filename}`}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       </div>
-    </div>
+
+      {creatingFolder && (
+        <Modal
+          title="New folder"
+          description="Folders are shared with everyone in your department."
+          onClose={() => setCreatingFolder(false)}
+        >
+          <CreateFolderForm
+            onCancel={() => setCreatingFolder(false)}
+            onCreated={(folder) => {
+              setFolders((prev) => [...prev, folder].sort((a, b) => a.name.localeCompare(b.name)));
+              setCreatingFolder(false);
+            }}
+          />
+        </Modal>
+      )}
+
+      {deleting && (
+        <Modal
+          title="Delete document?"
+          description={`"${deleting.filename}" and its extracted information will be permanently removed.`}
+          onClose={() => !deletingBusy && setDeleting(null)}
+        >
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => setDeleting(null)} disabled={deletingBusy} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirmDelete}
+              disabled={deletingBusy}
+              className="btn bg-red-600 font-semibold text-white shadow-sm hover:bg-red-700"
+            >
+              {deletingBusy ? <LoaderCircle size={16} className="animate-spin" /> : <Trash2 size={16} />}
+              Delete
+            </button>
+          </div>
+        </Modal>
+      )}
+    </AppLayout>
   );
 };
 

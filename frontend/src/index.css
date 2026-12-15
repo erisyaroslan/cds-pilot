@@ -83,3 +83,60 @@
 .btn-gradient:hover {
   filter: brightness(1.08);
 }
+
+/* Motion */
+@theme {
+  --animate-fade-in: fade-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
+
+  @keyframes fade-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes indeterminate {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(250%); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in { animation: none; }
+}
+
+/*
+ * Icon tiles. Components add a tone-* class (see src/lib/tones.js) plus
+ * .tone-tile for the square behind an icon, or .tone-text for a bare icon.
+ * All tones use the app's dark theme colour; give a tone-* class its own
+ * --tone / --tone-soft values here to colour it differently.
+ */
+.tone-tile {
+  background: var(--tone-soft, var(--primary-gradient));
+  color: var(--tone, var(--primary-foreground));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+
+.tone-text {
+  color: var(--tone, var(--foreground));
+}
+
+/* Shared buttons */
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary;
+  }
+  .btn-primary {
+    @apply font-semibold shadow-sm;
+    background: var(--primary-gradient);
+    color: var(--primary-foreground);
+  }
+  .btn-primary:not(:disabled):hover {
+    filter: brightness(1.08);
+  }
+  .btn-secondary {
+    @apply border border-border bg-surface text-foreground shadow-sm hover:bg-surface-hover;
+  }
+  .btn-icon {
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-40;
+  }
+}

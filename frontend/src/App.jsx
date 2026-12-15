@@ -6,6 +6,7 @@ import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import Dashboard from './pages/Dashboard';
 import DocumentsPage from './pages/DocumentsPage';
+import DocumentDetailPage from './pages/DocumentDetailPage';
 import UploadPage from './pages/UploadPage';
 import SearchPage from './pages/SearchPage';
 import ChatPage from './pages/ChatPage';
@@ -31,6 +32,14 @@ function App() {
               element={
                 <ProtectedRoute>
                   <DocumentsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/documents/:docId"
+              element={
+                <ProtectedRoute>
+                  <DocumentDetailPage />
                 </ProtectedRoute>
               }
             />

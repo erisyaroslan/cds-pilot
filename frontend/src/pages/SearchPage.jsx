@@ -1,316 +1,262 @@
-
-import { useState } from 'react';
-import Sidebar from '../components/layout/Sidebar';
-import Header from '../components/layout/Header';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Search,
-  FileText,
   AlertCircle,
-  X,
+  ArrowRight,
+  Download,
+  ExternalLink,
   LoaderCircle,
-  Sparkles,
+  MessageSquare,
+  Search,
   SearchX,
+  X,
 } from 'lucide-react';
+import AppLayout from '../components/layout/AppLayout';
+import PageHeader from '../components/layout/PageHeader';
+import FileBadge from '../components/documents/FileBadge';
 import apiClient from '../lib/api';
+import { canPreview, openDocument } from '../lib/openDocument';
+import { FEATURE_TONES } from '../lib/tones';
+
+const EXAMPLES = [
+  'Invoices with payment due dates',
+  'Purchase orders for laboratory supplies',
+  'Shipping and delivery details',
+  'Contracts that mention termination',
+];
+
+const percent = (score) => {
+  const value = Number(score);
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value * 100))) : null;
+};
 
 const SearchPage = () => {
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [hasSearched, setHasSearched] = useState(false);
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const q = (params.get('q') || '').trim();
 
-  const handleSearch = async (e) => {
-    e.preventDefault();
+  const [draft, setDraft] = useState(q);
+  const [draftFor, setDraftFor] = useState(q);
+  // Results of the last finished search: { q, results } or { q, error }.
+  const [found, setFound] = useState({ q: '' });
+  const [openingId, setOpeningId] = useState(null);
+  const [openError, setOpenError] = useState(null);
 
-    if (!query.trim() || loading) return;
+  // Keep the input in step when the query changes from outside (top bar, back button).
+  if (draftFor !== q) {
+    setDraftFor(q);
+    setDraft(q);
+  }
 
-    setLoading(true);
-    setError(null);
-    setHasSearched(false);
-
-    try {
-      const res = await apiClient.get('/search', {
-        params: { q: query.trim(), k: 10 },
+  useEffect(() => {
+    if (!q) return;
+    let cancelled = false;
+    apiClient
+      .get('/search', { params: { q, k: 10 } })
+      .then((res) => !cancelled && setFound({ q, results: res.data.results || [] }))
+      .catch((err) => {
+        if (!cancelled) setFound({ q, error: err.response?.data?.detail || 'Search failed. Please try again.' });
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [q]);
 
-      setResults(res.data.results || []);
-      setHasSearched(true);
+  const loading = Boolean(q) && found.q !== q;
+  const results = !loading && found.q === q ? found.results || [] : [];
+  const error = !loading && found.q === q ? found.error : null;
+
+  const runSearch = (text) => {
+    const next = text.trim();
+    if (next) setParams({ q: next });
+  };
+
+  const handleOpen = async (result) => {
+    setOpeningId(result.doc_id);
+    setOpenError(null);
+    try {
+      await openDocument(result.doc_id, result.filename);
     } catch (err) {
-      const message =
-        err.response?.data?.detail || 'Search failed. Please try again.';
-
-      setError(message);
-      setResults([]);
+      setOpenError(err.message);
     } finally {
-      setLoading(false);
+      setOpeningId(null);
     }
   };
 
-  const handleQueryChange = (e) => {
-    setQuery(e.target.value);
-    setResults([]);
-    setError(null);
-    setHasSearched(false);
-  };
-
-  const clearSearch = () => {
-    setQuery('');
-    setResults([]);
-    setError(null);
-    setHasSearched(false);
-  };
-
-  const formatScore = (score) => {
-    const value = Number(score);
-
-    return Number.isFinite(value)
-      ? `${(value * 100).toFixed(1)}%`
-      : '—';
-  };
-
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <Sidebar />
+    <AppLayout>
+      <PageHeader
+        title="Semantic search"
+        description="Describe what you are looking for in plain language. Results match meaning, not just exact words."
+      />
 
-      <div className="ml-64 min-w-0">
-        <Header />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          runSearch(draft);
+        }}
+        className="mb-8"
+        role="search"
+      >
+        <div className="relative rounded-2xl border border-border bg-surface p-2 shadow-sm transition-shadow focus-within:shadow-md">
+          <Search size={19} className="absolute left-6 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="e.g. invoices due in March from cloud providers"
+            aria-label="Search query"
+            className="h-12 w-full rounded-xl bg-transparent pl-12 pr-36 text-[15px] outline-none placeholder:text-muted-foreground/80"
+          />
+          {draft && (
+            <button
+              type="button"
+              onClick={() => {
+                setDraft('');
+                setParams({});
+              }}
+              className="btn-icon absolute right-32 top-1/2 -translate-y-1/2"
+              aria-label="Clear search"
+            >
+              <X size={16} />
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={!draft.trim() || loading}
+            className="btn btn-primary absolute right-3.5 top-1/2 -translate-y-1/2"
+          >
+            {loading ? <LoaderCircle size={16} className="animate-spin" /> : <Search size={16} />}
+            Search
+          </button>
+        </div>
+      </form>
 
-        <main className="px-8 py-8">
-          <div className="max-w-4xl mx-auto">
+      {(error || openError) && (
+        <div className="animate-fade-in mb-6 flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
+          <AlertCircle size={18} className="shrink-0" />
+          {error || openError}
+        </div>
+      )}
 
-            {/* Page Heading */}
-            <div className="mb-8">
-              <div className="flex items-center gap-2 text-muted-foreground text-sm mb-3">
-                <Search size={15} />
-                <span>Document Discovery</span>
-              </div>
-
-              <h1 className="text-2xl font-semibold tracking-tight mb-2">
-                Semantic Search
-              </h1>
-
-              <p className="text-sm text-muted-foreground">
-                Find relevant documents using natural language instead of
-                relying on exact keywords.
-              </p>
-            </div>
-
-            {/* Search Section */}
-            <div className="bg-surface border border-border rounded-2xl p-6 shadow-sm mb-8">
-              <div className="flex items-center gap-2 mb-4">
-                <div className="w-9 h-9 rounded-xl bg-surface-hover flex items-center justify-center">
-                  <Sparkles size={18} className="text-foreground" />
+      {!q ? (
+        <div className="rounded-2xl border border-border bg-surface px-6 py-12 text-center shadow-sm">
+          <div className={`${FEATURE_TONES.search} tone-tile mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl`}>
+            <Search size={22} />
+          </div>
+          <p className="text-sm font-semibold">Search inside every document in your department</p>
+          <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">Try one of these to get started:</p>
+          <div className="mx-auto mt-5 flex max-w-2xl flex-wrap justify-center gap-2">
+            {EXAMPLES.map((example) => (
+              <button
+                key={example}
+                type="button"
+                onClick={() => runSearch(example)}
+                className="rounded-full border border-border bg-background px-3.5 py-1.5 text-sm transition-colors hover:border-muted-foreground/50 hover:bg-surface-hover"
+              >
+                {example}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : loading ? (
+        <ul className="space-y-3" aria-busy="true">
+          {[0, 1, 2].map((i) => (
+            <li key={i} className="animate-pulse rounded-2xl border border-border bg-surface p-5">
+              <div className="flex gap-4">
+                <div className="h-10 w-9 rounded-lg bg-surface-hover" />
+                <div className="flex-1 space-y-2.5">
+                  <div className="h-3.5 w-1/3 rounded bg-surface-hover" />
+                  <div className="h-3 w-full rounded bg-surface-hover/70" />
+                  <div className="h-3 w-4/5 rounded bg-surface-hover/70" />
                 </div>
-
-                <div>
-                  <h2 className="text-sm font-semibold">
-                    What are you looking for?
-                  </h2>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Describe the information you want to find
-                  </p>
-                </div>
               </div>
-
-              <form onSubmit={handleSearch}>
-                <div className="relative">
-                  <Search
-                    size={19}
-                    className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground"
-                  />
-
-                  <input
-                    type="text"
-                    value={query}
-                    onChange={handleQueryChange}
-                    placeholder="e.g. Find documents related to internship policies..."
-                    className="w-full h-14 pl-12 pr-36 rounded-xl border border-border bg-background text-foreground placeholder:text-muted-foreground text-sm focus:outline-none focus:ring-2 focus:ring-foreground/10 focus:border-foreground/30 transition-all"
-                  />
-
-                  {query && (
-                    <button
-                      type="button"
-                      onClick={clearSearch}
-                      className="absolute right-[116px] top-1/2 -translate-y-1/2 p-2 rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                      aria-label="Clear search"
-                    >
-                      <X size={16} />
-                    </button>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={loading || !query.trim()}
-                    className="btn-gradient absolute right-2 top-1/2 -translate-y-1/2 h-10 px-5 rounded-lg text-sm font-medium flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+            </li>
+          ))}
+        </ul>
+      ) : results.length === 0 && !error ? (
+        <div className="rounded-2xl border border-border bg-surface px-6 py-12 text-center shadow-sm">
+          <div className={`${FEATURE_TONES.search} tone-tile mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl`}>
+            <SearchX size={22} />
+          </div>
+          <p className="text-sm font-semibold">No matches for “{q}”</p>
+          <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+            Try describing the information differently, or ask the AI assistant.
+          </p>
+          <Link to="/chat" className="btn btn-secondary mt-5">
+            <MessageSquare size={16} /> Ask the AI assistant
+          </Link>
+        </div>
+      ) : (
+        results.length > 0 && (
+          <section className="animate-fade-in">
+            <p className="mb-3 text-sm text-muted-foreground">
+              <span className="font-semibold text-foreground">{results.length}</span> result
+              {results.length !== 1 ? 's' : ''} for “{q}”
+            </p>
+            <ul className="space-y-3">
+              {results.map((result, index) => {
+                const score = percent(result.score);
+                return (
+                  <li
+                    key={`${result.doc_id}-${index}`}
+                    onClick={() => navigate(`/documents/${result.doc_id}`)}
+                    className="group cursor-pointer rounded-2xl border border-border bg-surface p-5 shadow-sm transition-all hover:border-muted-foreground/40 hover:shadow-md"
                   >
-                    {loading ? (
-                      <>
-                        <LoaderCircle size={16} className="animate-spin" />
-                        Searching
-                      </>
-                    ) : (
-                      <>
-                        <Search size={16} />
-                        Search
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-
-              <p className="text-xs text-muted-foreground mt-3">
-                Search understands the meaning and context of your query,
-                helping you discover relevant document content.
-              </p>
-            </div>
-
-            {/* Error Message */}
-            {error && (
-              <div className="mb-6 p-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/20 flex items-start gap-3">
-                <AlertCircle
-                  size={19}
-                  className="text-red-600 dark:text-red-400 shrink-0 mt-0.5"
-                />
-                <div>
-                  <p className="text-sm font-medium text-red-700 dark:text-red-400">
-                    Search unsuccessful
-                  </p>
-                  <p className="text-sm text-red-600 dark:text-red-400 mt-1">
-                    {error}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Loading State */}
-            {loading && (
-              <div className="bg-surface border border-border rounded-xl p-12 text-center">
-                <LoaderCircle
-                  size={28}
-                  className="animate-spin mx-auto mb-4 text-muted-foreground"
-                />
-                <h3 className="text-sm font-semibold mb-1">
-                  Searching your documents
-                </h3>
-                <p className="text-sm text-muted-foreground">
-                  Finding documents related to your query...
-                </p>
-              </div>
-            )}
-
-            {/* Search Results */}
-            {!loading && hasSearched && results.length > 0 && (
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h2 className="text-base font-semibold">
-                      Search Results
-                    </h2>
-                    <p className="text-sm text-muted-foreground mt-1">
-                      {results.length} relevant document
-                      {results.length !== 1 ? 's' : ''} found
-                    </p>
-                  </div>
-
-                  <span className="text-xs text-muted-foreground border border-border rounded-full px-3 py-1.5">
-                    Semantic Search
-                  </span>
-                </div>
-
-                <div className="space-y-4">
-                  {results.map((result, index) => (
-                    <div
-                      key={`${result.doc_id}-${index}`}
-                      className="group bg-surface border border-border rounded-xl p-5 hover:border-foreground/20 hover:shadow-md transition-all"
-                    >
-                      <div className="flex items-start gap-4">
-                        <div className="w-11 h-11 rounded-xl bg-surface-hover flex items-center justify-center shrink-0">
-                          <FileText
-                            size={20}
-                            className="text-muted-foreground"
-                          />
-                        </div>
-
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-start justify-between gap-4 mb-2">
-                            <h3 className="text-sm font-semibold text-foreground break-words">
-                              {result.filename || 'Untitled document'}
-                            </h3>
-
-                            <span className="text-xs font-medium text-muted-foreground bg-surface-hover px-2.5 py-1 rounded-md shrink-0">
-                              {formatScore(result.score)}
-                            </span>
-                          </div>
-
-                          <p className="text-xs text-muted-foreground mb-3">
-                            Relevance score
-                          </p>
-
-                          <div className="bg-background border border-border rounded-lg p-4">
-                            <p className="text-sm text-muted-foreground leading-relaxed line-clamp-4 whitespace-pre-wrap">
-                              {result.snippet || 'No preview available.'}
-                            </p>
+                    <div className="flex items-start gap-4">
+                      <FileBadge filename={result.filename} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-4">
+                          <Link
+                            to={`/documents/${result.doc_id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="min-w-0 break-words text-sm font-semibold group-hover:underline"
+                          >
+                            {result.filename || 'Untitled document'}
+                          </Link>
+                          <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                            {score != null && (
+                              <span className="mr-2 flex items-center gap-2 text-xs text-muted-foreground" title="Relevance">
+                                <span className="hidden h-1 w-16 overflow-hidden rounded-full bg-surface-hover sm:block">
+                                  <span className="block h-full rounded-full bg-primary" style={{ width: `${score}%` }} />
+                                </span>
+                                <span className="font-medium tabular-nums">{score}% match</span>
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleOpen(result)}
+                              disabled={openingId === result.doc_id}
+                              className="btn-icon"
+                              title={canPreview(result.filename) ? 'Open file' : 'Download file'}
+                              aria-label={`Open ${result.filename}`}
+                            >
+                              {openingId === result.doc_id ? (
+                                <LoaderCircle size={16} className="animate-spin" />
+                              ) : canPreview(result.filename) ? (
+                                <ExternalLink size={16} />
+                              ) : (
+                                <Download size={16} />
+                              )}
+                            </button>
                           </div>
                         </div>
+                        <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+                          {result.snippet || 'No preview available.'}
+                        </p>
+                        <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+                          View document details <ArrowRight size={13} />
+                        </span>
                       </div>
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* No Results */}
-            {!loading &&
-              hasSearched &&
-              results.length === 0 &&
-              !error && (
-                <div className="bg-surface border border-border rounded-xl py-14 px-6 text-center">
-                  <div className="w-14 h-14 mx-auto rounded-2xl bg-surface-hover flex items-center justify-center mb-4">
-                    <SearchX
-                      size={25}
-                      className="text-muted-foreground"
-                    />
-                  </div>
-
-                  <h3 className="text-base font-semibold mb-2">
-                    No matching documents found
-                  </h3>
-
-                  <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                    We couldn't find documents related to your search.
-                    Try describing the information differently or using
-                    different keywords.
-                  </p>
-                </div>
-              )}
-
-            {/* Initial State */}
-            {!loading && !hasSearched && !error && (
-              <div className="bg-surface border border-border rounded-xl py-14 px-6 text-center">
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-surface-hover flex items-center justify-center mb-4">
-                  <Search
-                    size={25}
-                    className="text-muted-foreground"
-                  />
-                </div>
-
-                <h3 className="text-base font-semibold mb-2">
-                  Discover Your Documents
-                </h3>
-
-                <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                  Enter a question or describe the information you're
-                  looking for. Your documents will be searched based on
-                  their content and meaning.
-                </p>
-              </div>
-            )}
-
-          </div>
-        </main>
-      </div>
-    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )
+      )}
+    </AppLayout>
   );
 };
 

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   CheckCircle,
-  FileText,
+  Layers3,
   ShieldCheck,
   Building2,
   Sparkles,
@@ -103,7 +103,7 @@ const RegisterPage = () => {
 
         <div className="relative z-10 max-w-lg">
           <div className="mb-10 flex h-14 w-14 items-center justify-center rounded-2xl border border-white/15 bg-white/10">
-            <FileText size={28} strokeWidth={1.5} />
+            <Layers3 size={28} strokeWidth={1.6} />
           </div>
 
           <p className="mb-4 text-xs font-semibold uppercase tracking-[0.25em] text-gray-400">

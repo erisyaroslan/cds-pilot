@@ -1,6 +1,7 @@
 import { NavLink, Link } from 'react-router-dom';
 import {
   Home,
+  Users,
   FileText,
   Search,
   MessageSquare,
@@ -8,26 +9,31 @@ import {
   Sun,
   Moon,
   Layers3,
-  Upload,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
+import { useChatStatus } from '../../context/ChatContext';
 import { FEATURE_TONES } from '../../lib/tones';
 
+// Overview first, then where documents live, then the AI tools that work across them.
 const NAV_SECTIONS = [
   {
-    title: 'Workspace',
+    title: null,
+    items: [{ path: '/', icon: Home, label: 'Dashboard', tone: FEATURE_TONES.dashboard }],
+  },
+  {
+    title: 'Documents',
     items: [
-      { path: '/', icon: Home, label: 'Dashboard', tone: FEATURE_TONES.dashboard },
-      { path: '/documents', icon: FileText, label: 'Documents', tone: FEATURE_TONES.documents },
+      { path: '/documents', icon: FileText, label: 'All Documents', tone: FEATURE_TONES.documents },
+      { path: '/workspace', icon: Users, label: 'Shared Workspace', tone: FEATURE_TONES.workspace },
     ],
   },
   {
-    title: 'Discover',
+    title: 'Tools',
     items: [
-      { path: '/search', icon: Search, label: 'Semantic Search', tone: FEATURE_TONES.search },
       { path: '/chat', icon: MessageSquare, label: 'AI Assistant', tone: FEATURE_TONES.chat },
+      { path: '/search', icon: Search, label: 'Semantic Search', tone: FEATURE_TONES.search },
     ],
   },
 ];
@@ -39,6 +45,7 @@ const NAV_SECTIONS = [
 const Sidebar = ({ open = false, onClose }) => {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const chat = useChatStatus();
 
   return (
     <>
@@ -73,21 +80,15 @@ const Sidebar = ({ open = false, onClose }) => {
           </button>
         </div>
 
-        {/* Primary action */}
-        <div className="px-4 pt-5">
-          <Link to="/upload" onClick={onClose} className="btn btn-primary w-full">
-            <Upload size={16} />
-            Upload document
-          </Link>
-        </div>
-
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-5" aria-label="Main navigation">
           {NAV_SECTIONS.map((section) => (
-            <div key={section.title} className="mb-6 last:mb-0">
-              <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
-                {section.title}
-              </p>
+            <div key={section.title || 'home'} className="mb-5 last:mb-0">
+              {section.title && (
+                <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
+                  {section.title}
+                </p>
+              )}
               <ul className="space-y-1">
                 {section.items.map(({ path, icon: Icon, label, tone }) => (
                   <li key={path}>
@@ -113,7 +114,16 @@ const Sidebar = ({ open = false, onClose }) => {
                           >
                             <Icon size={16} strokeWidth={1.9} />
                           </span>
-                          {label}
+                          <span className="flex-1">{label}</span>
+                          {path === '/chat' && chat?.loading && (
+                            <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground" title="The AI assistant is answering">
+                              <span className="relative flex h-2 w-2">
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                              </span>
+                              Answering
+                            </span>
+                          )}
                         </>
                       )}
                     </NavLink>

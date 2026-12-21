@@ -21,6 +21,19 @@ const readError = async (err) => {
 };
 
 /**
+ * Fetch a document for showing inside the page (e.g. in an iframe).
+ * Returns an object URL; the caller must revoke it with URL.revokeObjectURL.
+ */
+export const loadDocumentPreview = async (docId) => {
+  try {
+    const res = await apiClient.get(`/documents/${docId}/file`, { responseType: 'blob' });
+    return { url: URL.createObjectURL(res.data), type: res.data.type || '' };
+  } catch (err) {
+    throw new Error((await readError(err)) || 'Unable to load this document.', { cause: err });
+  }
+};
+
+/**
  * Open an uploaded document. The file endpoint needs the auth header, so the
  * file is fetched as a blob first. Viewable types open in a new tab; Word and
  * Excel files are downloaded so they open in the user's office app.

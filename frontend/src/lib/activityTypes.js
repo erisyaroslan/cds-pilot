@@ -1,0 +1,37 @@
+import {
+  FilePen,
+  FilePlus2,
+  FileX2,
+  FolderCheck,
+  FolderInput,
+  FolderMinus,
+  FolderPen,
+  FolderPlus,
+  RotateCcw,
+  Sparkles,
+  Tag,
+  Trash,
+  Trash2,
+  UserMinus,
+  UserPlus,
+} from 'lucide-react';
+
+// Action → icon and the group used by the activity page filters.
+export const ACTIVITY_TYPES = {
+  uploaded: { icon: FilePlus2, group: 'uploads' },
+  filed: { icon: FolderInput, group: 'folders' },
+  folder_created: { icon: FolderPlus, group: 'folders' },
+  folder_updated: { icon: FolderPen, group: 'folders' },
+  folder_deleted: { icon: FolderMinus, group: 'folders' },
+  custom_extracted: { icon: Sparkles, group: 'entities' },
+  custom_removed: { icon: Tag, group: 'entities' },
+  moved_to_bin: { icon: Trash2, group: 'bin' },
+  restored: { icon: RotateCcw, group: 'bin' },
+  deleted_forever: { icon: Trash, group: 'bin' },
+  auto_deleted: { icon: Trash, group: 'bin' },
+  workspace_created: { icon: FilePen, group: 'workspace' },
+  workspace_filed: { icon: FolderCheck, group: 'workspace' },
+  workspace_deleted: { icon: FileX2, group: 'workspace' },
+  workspace_shared: { icon: UserPlus, group: 'workspace' },
+  workspace_unshared: { icon: UserMinus, group: 'workspace' },
+};

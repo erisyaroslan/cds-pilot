@@ -10,6 +10,8 @@ export const FEATURE_TONES = {
   chat: 'tone-emerald',
   upload: 'tone-sky',
   department: 'tone-rose',
+  activity: 'tone-teal',
+  workspace: 'tone-teal',
 };
 
 export const ENTITY_TONES = {

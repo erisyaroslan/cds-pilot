@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { AlertCircle, Calendar, Folder, User } from 'lucide-react';
+import { AlertCircle, Calendar, Eye, Folder, User } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import AppLayout from '../components/layout/AppLayout';
 import PageHeader from '../components/layout/PageHeader';
 import DocumentHeader, { StatusBadge } from '../components/documents/DocumentHeader';
 import DocumentInsights from '../components/documents/DocumentInsights';
+import DocumentActivity from '../components/documents/DocumentActivity';
 import apiClient from '../lib/api';
 import formatDate from '../lib/formatDate';
+import { fullDateTime, timeAgo } from '../lib/access';
 
 const Skeleton = () => (
   <div className="space-y-6" aria-busy="true" aria-label="Loading document">
@@ -37,6 +40,7 @@ const Skeleton = () => (
 
 const DocumentDetailPage = () => {
   const { docId } = useParams();
+  const { user } = useAuth();
   // Result of loading the current docId: { id, doc } or { id, error }.
   const [loaded, setLoaded] = useState({ id: null });
   const loading = loaded.id !== docId;
@@ -60,6 +64,9 @@ const DocumentDetailPage = () => {
       cancelled = true;
     };
   }, [docId]);
+
+  // Your own visit is always the newest entry, so highlight the last other person.
+  const lastOther = doc?.recent_access?.find((entry) => entry.uid !== user?.uid);
 
   const setFolder = (folder) =>
     setLoaded((prev) => ({ ...prev, doc: { ...prev.doc, folder } }));
@@ -111,11 +118,16 @@ const DocumentDetailPage = () => {
                       <span className="inline-flex items-center gap-1.5">
                         <Folder size={13} /> {doc.folder || 'Not filed yet'}
                       </span>
+                      <span className="inline-flex items-center gap-1.5" title={lastOther ? fullDateTime(lastOther.at) : undefined}>
+                        <Eye size={13} />
+                        {lastOther ? `Last viewed by ${lastOther.name} · ${timeAgo(lastOther.at)}` : 'No one else has viewed it yet'}
+                      </span>
                     </>
                   }
                 />
 
                 <DocumentInsights
+                  key={doc.doc_id}
                   docId={doc.doc_id}
                   entities={doc.entities}
                   customRequested={doc.custom_requested}
@@ -124,6 +136,8 @@ const DocumentDetailPage = () => {
                   canEdit={doc.can_edit}
                   onFiled={setFolder}
                 />
+
+                <DocumentActivity entries={doc.recent_access || []} user={user} />
               </div>
             )}
     </AppLayout>

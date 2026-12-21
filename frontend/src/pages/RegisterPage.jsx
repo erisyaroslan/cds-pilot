@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
+  Check,
   CheckCircle,
   Layers3,
   ShieldCheck,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { authAPI } from '../lib/auth';
+import PasswordInput from '../components/PasswordInput';
 
 const RegisterPage = () => {
   const [formData, setFormData] = useState({
@@ -25,25 +27,22 @@ const RegisterPage = () => {
   const [isFetchingDepts, setIsFetchingDepts] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  // Only flag a mismatch once the user has started re-typing.
+  const mismatch = confirmPassword.length > 0 && confirmPassword !== formData.password;
+  const passwordsMatch = confirmPassword.length > 0 && !mismatch;
 
   const { register } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
-    fetchDepartments();
+    authAPI
+      .getDepartments()
+      .then(setDepartments)
+      .catch(() => setError('Failed to load departments. Please try again.'))
+      .finally(() => setIsFetchingDepts(false));
   }, []);
-
-  const fetchDepartments = async () => {
-    try {
-      setIsFetchingDepts(true);
-      const data = await authAPI.getDepartments();
-      setDepartments(data);
-    } catch (err) {
-      setError('Failed to load departments. Please try again.');
-    } finally {
-      setIsFetchingDepts(false);
-    }
-  };
 
   const handleChange = (e) => {
     setFormData({
@@ -54,6 +53,10 @@ const RegisterPage = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (formData.password !== confirmPassword) {
+      setError('The two passwords do not match.');
+      return;
+    }
     setIsLoading(true);
     setError(null);
 
@@ -219,21 +222,61 @@ const RegisterPage = () => {
                 Password
               </label>
 
-              <input
+              <PasswordInput
                 id="password"
                 name="password"
-                type="password"
                 value={formData.password}
                 onChange={handleChange}
                 required
                 minLength={8}
                 autoComplete="new-password"
                 placeholder="Enter your password"
-                className="w-full rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground outline-none transition-all placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/10"
               />
 
               <p className="mt-1.5 text-xs text-muted-foreground">
                 Minimum 8 characters
+              </p>
+            </div>
+
+            {/* Re-type password */}
+            <div>
+              <label htmlFor="confirm_password" className="mb-2 block text-sm font-medium">
+                Re-type Password
+              </label>
+
+              <PasswordInput
+                id="confirm_password"
+                name="confirm_password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+                autoComplete="new-password"
+                placeholder="Enter your password again"
+                invalid={mismatch}
+                aria-describedby="confirm_password_hint"
+              />
+
+              <p
+                id="confirm_password_hint"
+                className={`mt-1.5 flex items-center gap-1.5 text-xs ${
+                  mismatch
+                    ? 'text-red-600 dark:text-red-400'
+                    : passwordsMatch
+                      ? 'text-green-600 dark:text-green-400'
+                      : 'text-muted-foreground'
+                }`}
+              >
+                {mismatch ? (
+                  <>
+                    <AlertCircle size={13} /> Passwords do not match
+                  </>
+                ) : passwordsMatch ? (
+                  <>
+                    <Check size={13} /> Passwords match
+                  </>
+                ) : (
+                  'Type the same password again to confirm it'
+                )}
               </p>
             </div>
 
@@ -274,16 +317,14 @@ const RegisterPage = () => {
                 Department Access Code
               </label>
 
-              <input
+              <PasswordInput
                 id="department_code"
                 name="department_code"
-                type="password"
                 value={formData.department_code}
                 onChange={handleChange}
                 required
                 autoComplete="off"
                 placeholder="Enter department access code"
-                className="w-full rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground outline-none transition-all placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/10"
               />
 
               <p className="mt-1.5 text-xs text-muted-foreground">
@@ -294,7 +335,7 @@ const RegisterPage = () => {
             {/* Submit */}
             <button
               type="submit"
-              disabled={isLoading || isFetchingDepts}
+              disabled={isLoading || isFetchingDepts || mismatch}
               className="btn-gradient mt-2 w-full rounded-xl px-4 py-3 text-sm font-semibold shadow-sm transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isLoading ? 'Creating account...' : 'Create account'}

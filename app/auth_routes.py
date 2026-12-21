@@ -107,6 +107,12 @@ def login(form: OAuth2PasswordRequestForm = Depends()): #return token every time
 
 
 def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
+    return user_from_token(token)
+
+
+def user_from_token(token: str) -> dict:
+    """The signed-in user for an ID token. Also used by WebSocket routes, which
+    cannot send an Authorization header from the browser."""
     get_db()   # makes sure Firebase is connected
     try:
         decoded = fb_auth.verify_id_token(token, clock_skew_seconds=10)

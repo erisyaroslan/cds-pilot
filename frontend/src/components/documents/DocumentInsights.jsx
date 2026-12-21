@@ -16,6 +16,8 @@ import {
   Sparkles,
   Tag,
   User,
+  WandSparkles,
+  X,
 } from 'lucide-react';
 import apiClient from '../../lib/api';
 import CreateFolderForm from './CreateFolderForm';
@@ -40,20 +42,26 @@ const Chip = ({ children }) => (
 );
 
 /** One label/value row: the entity type on the left, values on the right. */
-const EntityRow = ({ icon: Icon, label, values, tone = ENTITY_TONES.CUSTOM }) => (
-  <div className="grid gap-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[200px_1fr] sm:gap-6">
+const EntityRow = ({ icon: Icon, label, values, tone = ENTITY_TONES.CUSTOM, note, action }) => (
+  <div className="group grid gap-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[200px_1fr] sm:gap-6">
     <dt className="flex items-center gap-3 self-start text-sm">
       <span className={`${tone} tone-tile flex h-8 w-8 shrink-0 items-center justify-center rounded-lg`}>
         <Icon size={15} />
       </span>
-      <span className="font-medium capitalize">{label}</span>
+      <span className="min-w-0">
+        <span className="block font-medium capitalize break-words">{label}</span>
+        {note && <span className="block text-[11px] text-muted-foreground">{note}</span>}
+      </span>
     </dt>
-    <dd className="flex min-w-0 flex-wrap items-center gap-1.5 sm:min-h-8">
-      {values.length ? (
-        values.map((value) => <Chip key={value}>{value}</Chip>)
-      ) : (
-        <span className="text-sm text-muted-foreground/80">Not found in this document</span>
-      )}
+    <dd className="flex min-w-0 items-start gap-2 sm:min-h-8">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:min-h-8">
+        {values.length ? (
+          values.map((value) => <Chip key={value}>{value}</Chip>)
+        ) : (
+          <span className="text-sm text-muted-foreground/80">Not found in this document</span>
+        )}
+      </div>
+      {action}
     </dd>
   </div>
 );
@@ -97,21 +105,185 @@ const StandardEntities = ({ entities }) => {
   );
 };
 
-const CustomEntities = ({ labels, found }) => {
-  if (!labels.length) {
-    return (
-      <Empty icon={Sparkles} title="No custom entities requested" tone={ENTITY_TONES.CUSTOM}>
-        Custom entities are the extra details you ask for when uploading, such as an invoice number.
-      </Empty>
-    );
-  }
+const MAX_LABELS = 10;
+const parseLabels = (raw) => [
+  ...new Set(
+    raw
+      .split(',')
+      .map((label) => label.trim())
+      .filter(Boolean)
+  ),
+];
+
+/** Form to look for more custom entities in a document that is already uploaded. */
+const ExtractForm = ({ docId, existing, canEdit, onExtracted }) => {
+  const [draft, setDraft] = useState('');
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState(null);
+
+  const labels = parseLabels(draft);
+  const rerun = labels.filter((label) => existing.includes(label));
+
+  const removeLabel = (label) => setDraft(labels.filter((l) => l !== label).join(', '));
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!labels.length || running) return;
+    if (labels.length > MAX_LABELS) {
+      setError(`You can look for up to ${MAX_LABELS} entities at a time.`);
+      return;
+    }
+    setRunning(true);
+    setError(null);
+    try {
+      const res = await apiClient.post(`/documents/${docId}/custom-entities`, { entities: labels });
+      onExtracted(res.data);
+      setDraft('');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to extract these entities. Please try again.');
+    } finally {
+      setRunning(false);
+    }
+  };
 
   return (
-    <dl className="divide-y divide-border">
-      {labels.map((label) => (
-        <EntityRow key={label} icon={Tag} label={label} values={found[label] || []} />
-      ))}
-    </dl>
+    <form onSubmit={handleSubmit} className="rounded-xl border border-border bg-surface-hover/30 p-5">
+      <div className="flex items-start gap-3">
+        <span className={`${ENTITY_TONES.CUSTOM} tone-tile flex h-8 w-8 shrink-0 items-center justify-center rounded-lg`}>
+          <WandSparkles size={15} />
+        </span>
+        <div className="min-w-0">
+          <label htmlFor={`extract-${docId}`} className="block text-sm font-semibold">
+            Look for more details
+          </label>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
+            Name the details you need, separated by commas. The document is scanned again without re-uploading it.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+        <input
+          id={`extract-${docId}`}
+          type="text"
+          value={draft}
+          disabled={running}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError(null);
+          }}
+          placeholder="e.g. invoice number, contract ID, vessel name"
+          className="min-w-0 flex-1 rounded-xl border border-border bg-surface px-4 py-2.5 text-sm text-foreground outline-none transition-all placeholder:text-muted-foreground/70 focus:border-muted-foreground/60 focus:ring-4 focus:ring-primary/5 disabled:opacity-60"
+        />
+        <button type="submit" disabled={!labels.length || running} className="btn btn-primary shrink-0 disabled:cursor-not-allowed disabled:opacity-50">
+          {running ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} />}
+          {running ? 'Extracting…' : 'Extract'}
+        </button>
+      </div>
+
+      {labels.length > 0 && !running && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {labels.map((label) => (
+            <span
+              key={label}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-surface py-0.5 pl-2.5 pr-1 text-[13px]"
+            >
+              {label}
+              <button
+                type="button"
+                onClick={() => removeLabel(label)}
+                className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                aria-label={`Remove ${label}`}
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {running && (
+        <p className="mt-3 flex items-center gap-2 text-[13px] text-muted-foreground" role="status">
+          Scanning the document for {labels.join(', ')}. Large documents can take up to a minute.
+        </p>
+      )}
+      {!running && rerun.length > 0 && (
+        <p className="mt-3 text-[13px] text-muted-foreground">
+          {rerun.join(', ')} {rerun.length === 1 ? 'was' : 'were'} already extracted and will be refreshed.
+        </p>
+      )}
+      {!canEdit && (
+        <p className="mt-3 text-[13px] text-muted-foreground">
+          Results are shown to you only. Just the person who uploaded this document can save them.
+        </p>
+      )}
+      {error && (
+        <p className="mt-3 flex items-center gap-2 text-sm text-red-600 dark:text-red-400">
+          <AlertCircle size={15} /> {error}
+        </p>
+      )}
+    </form>
+  );
+};
+
+const CustomEntities = ({ docId, labels, found, unsaved, canEdit, onExtracted, onRemove }) => {
+  const [removing, setRemoving] = useState(null);
+  const [removeError, setRemoveError] = useState(null);
+
+  const handleRemove = async (label) => {
+    setRemoving(label);
+    setRemoveError(null);
+    try {
+      await onRemove(label);
+    } catch (err) {
+      setRemoveError(err.response?.data?.detail || `Unable to remove "${label}".`);
+    } finally {
+      setRemoving(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {labels.length ? (
+        <dl className="divide-y divide-border">
+          {labels.map((label) => (
+            <EntityRow
+              key={label}
+              icon={Tag}
+              label={label}
+              values={found[label] || []}
+              note={unsaved.includes(label) ? 'Not saved' : null}
+              action={
+                (canEdit || unsaved.includes(label)) && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemove(label)}
+                    disabled={removing === label}
+                    className="btn-icon h-7 w-7 shrink-0 disabled:opacity-50"
+                    aria-label={`Remove ${label}`}
+                    title="Remove"
+                  >
+                    {removing === label ? <LoaderCircle size={14} className="animate-spin" /> : <X size={14} />}
+                  </button>
+                )
+              }
+            />
+          ))}
+        </dl>
+      ) : (
+        <Empty icon={Sparkles} title="No custom entities yet" tone={ENTITY_TONES.CUSTOM}>
+          Custom entities are extra details specific to your work, such as an invoice number. Add some below.
+        </Empty>
+      )}
+
+      {removeError && (
+        <p className="flex items-center gap-2 text-sm text-red-600 dark:text-red-400">
+          <AlertCircle size={15} /> {removeError}
+        </p>
+      )}
+
+      <ExtractForm docId={docId} existing={labels} canEdit={canEdit} onExtracted={onExtracted} />
+    </div>
   );
 };
 
@@ -405,9 +577,48 @@ const DocumentInsights = ({
     setOpened((prev) => ({ ...prev, [id]: true }));
   };
 
-  const customLabels = customRequested?.length ? customRequested : Object.keys(custom);
+  // Custom entities can grow after upload, so they live in local state.
+  const [customState, setCustomState] = useState(() => ({
+    labels: customRequested?.length ? customRequested : Object.keys(custom),
+    found: custom,
+    unsaved: [],
+  }));
+  const { labels: customLabels, found: customFound, unsaved } = customState;
+
+  const handleExtracted = ({ requested, results, saved }) => {
+    setCustomState((prev) => {
+      const found = { ...prev.found };
+      requested.forEach((label) => {
+        if (results[label]?.length) found[label] = results[label];
+        else delete found[label];
+      });
+      return {
+        labels: [...new Set([...prev.labels, ...requested])],
+        found,
+        unsaved: saved
+          ? prev.unsaved.filter((l) => !requested.includes(l))
+          : [...new Set([...prev.unsaved, ...requested])],
+      };
+    });
+  };
+
+  const handleRemove = async (label) => {
+    if (!unsaved.includes(label)) {
+      await apiClient.delete(`/documents/${docId}/custom-entities`, { params: { label } });
+    }
+    setCustomState((prev) => {
+      const found = { ...prev.found };
+      delete found[label];
+      return {
+        labels: prev.labels.filter((l) => l !== label),
+        found,
+        unsaved: prev.unsaved.filter((l) => l !== label),
+      };
+    });
+  };
+
   const entityCount = Object.values(entities).reduce((n, v) => n + (v?.length || 0), 0);
-  const customCount = customLabels.reduce((n, l) => n + (custom[l]?.length || 0), 0);
+  const customCount = customLabels.reduce((n, l) => n + (customFound[l]?.length || 0), 0);
 
   const tabs = [
     { id: 'entities', label: 'Extracted Entities', icon: Tag, count: entityCount, tone: 'tone-blue' },
@@ -460,7 +671,17 @@ const DocumentInsights = ({
           <StandardEntities entities={entities} />
         </div>
         <div role="tabpanel" hidden={tab !== 'custom'} className="animate-fade-in">
-          {opened.custom && <CustomEntities labels={customLabels} found={custom} />}
+          {opened.custom && (
+            <CustomEntities
+              docId={docId}
+              labels={customLabels}
+              found={customFound}
+              unsaved={unsaved}
+              canEdit={canEdit}
+              onExtracted={handleExtracted}
+              onRemove={handleRemove}
+            />
+          )}
         </div>
         <div role="tabpanel" hidden={tab !== 'folder'} className="animate-fade-in">
           {opened.folder && (

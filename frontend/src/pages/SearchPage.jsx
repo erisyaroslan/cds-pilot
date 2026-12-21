@@ -25,6 +25,34 @@ const EXAMPLES = [
   'Contracts that mention termination',
 ];
 
+// Why a document was listed (the `match` field from the search API).
+const MATCH_LABELS = {
+  both: { label: 'Words & meaning', hint: 'Contains your search words and matches its meaning' },
+  keyword: { label: 'Contains your words', hint: 'The document contains the words you searched for' },
+  meaning: { label: 'Similar meaning', hint: 'Matches what you described, in different words' },
+};
+
+const STOPWORDS = new Set(['a', 'an', 'and', 'are', 'about', 'for', 'from', 'in', 'is', 'of', 'on', 'or', 'the', 'to', 'with']);
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Snippet text with the searched words highlighted. */
+const Highlighted = ({ text, query }) => {
+  const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])].filter(
+    (w) => !STOPWORDS.has(w) && (w.length > 1 || /\d/.test(w))
+  );
+  if (!words.length) return text;
+  const pattern = new RegExp(`(${words.map(escapeRegExp).join('|')})`, 'gi');
+  return text.split(pattern).map((part, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="rounded-sm bg-amber-200/70 px-0.5 text-foreground dark:bg-amber-400/30">
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
+};
+
 const percent = (score) => {
   const value = Number(score);
   return Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value * 100))) : null;
@@ -87,7 +115,7 @@ const SearchPage = () => {
     <AppLayout>
       <PageHeader
         title="Semantic search"
-        description="Describe what you are looking for in plain language. Results match meaning, not just exact words."
+        description="Describe what you are looking for in plain language. Only documents related to your search are listed."
       />
 
       <form
@@ -215,13 +243,17 @@ const SearchPage = () => {
                             {result.filename || 'Untitled document'}
                           </Link>
                           <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                            {score != null && (
-                              <span className="mr-2 flex items-center gap-2 text-xs text-muted-foreground" title="Relevance">
-                                <span className="hidden h-1 w-16 overflow-hidden rounded-full bg-surface-hover sm:block">
-                                  <span className="block h-full rounded-full bg-primary" style={{ width: `${score}%` }} />
-                                </span>
-                                <span className="font-medium tabular-nums">{score}% match</span>
+                            {MATCH_LABELS[result.match] ? (
+                              <span
+                                className="mr-2 hidden rounded-full border border-border bg-surface-hover/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline"
+                                title={MATCH_LABELS[result.match].hint}
+                              >
+                                {MATCH_LABELS[result.match].label}
                               </span>
+                            ) : (
+                              score != null && (
+                                <span className="mr-2 text-xs font-medium tabular-nums text-muted-foreground">{score}% match</span>
+                              )
                             )}
                             <button
                               type="button"
@@ -242,7 +274,7 @@ const SearchPage = () => {
                           </div>
                         </div>
                         <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-                          {result.snippet || 'No preview available.'}
+                          {result.snippet ? <Highlighted text={result.snippet} query={q} /> : 'No preview available.'}
                         </p>
                         <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">
                           View document details <ArrowRight size={13} />

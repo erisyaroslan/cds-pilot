@@ -12,7 +12,6 @@ import {
   FolderOpen,
   LoaderCircle,
   MessageSquare,
-  Search,
   Upload,
   UserRound,
 } from 'lucide-react';
@@ -20,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import AppLayout from '../components/layout/AppLayout';
 import PageHeader from '../components/layout/PageHeader';
 import StatCard from '../components/StatCard';
+import RecentButton from '../components/activity/RecentButton';
 import FileBadge from '../components/documents/FileBadge';
 import apiClient from '../lib/api';
 import formatDate from '../lib/formatDate';
@@ -35,13 +35,6 @@ const timeOf = (value) => {
   const date = new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value);
   return Number.isNaN(date.getTime()) ? 0 : date.getTime();
 };
-
-const QUICK_ACTIONS = [
-  { icon: Upload, label: 'Upload a document', description: 'Extract entities and file it', path: '/upload', tone: FEATURE_TONES.upload },
-  { icon: Files, label: 'Browse documents', description: 'Folders and all files', path: '/documents', tone: FEATURE_TONES.documents },
-  { icon: Search, label: 'Semantic search', description: 'Find content by meaning', path: '/search', tone: FEATURE_TONES.search },
-  { icon: MessageSquare, label: 'Ask the AI assistant', description: 'Questions about your documents', path: '/chat', tone: FEATURE_TONES.chat },
-];
 
 const Dashboard = () => {
   const { user } = useAuth();
@@ -79,7 +72,7 @@ const Dashboard = () => {
   const firstName = user?.name?.split(' ')[0] || 'there';
   const unfiled = documents.filter((d) => !d.folder).length;
   const mine = documents.filter((d) => d.uploaded_by === user?.uid).length;
-  const recent = documents.slice(0, 6);
+  const recent = documents.slice(0, 8);
 
   return (
     <AppLayout>
@@ -115,9 +108,31 @@ const Dashboard = () => {
         <StatCard icon={UserRound} label="Uploaded by you" value={mine} tone={FEATURE_TONES.upload} loading={loading} />
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Recent documents */}
-        <section className="self-start overflow-hidden rounded-2xl border border-border bg-surface shadow-sm lg:col-span-2">
+      {!loading && unfiled > 0 && (
+        <div className="animate-fade-in mb-6 flex flex-col gap-4 rounded-2xl border border-border bg-surface p-4 shadow-sm sm:flex-row sm:items-center sm:px-5">
+          <span className={`${FEATURE_TONES.unfiled} tone-tile flex h-9 w-9 shrink-0 items-center justify-center rounded-lg`}>
+            <FolderOpen size={17} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold">
+              {unfiled} document{unfiled !== 1 ? 's' : ''} need{unfiled === 1 ? 's' : ''} filing
+            </p>
+            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+              Open a document and use its Folder Recommendation tab to file it.
+            </p>
+          </div>
+          <Link to="/documents?view=unfiled" className="btn btn-secondary shrink-0">
+            Review unfiled <ArrowRight size={15} />
+          </Link>
+        </div>
+      )}
+
+      <div className="mb-2 flex justify-end">
+        <RecentButton />
+      </div>
+
+      {/* Recent documents */}
+      <section className="self-start overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
           <div className="flex items-center justify-between gap-4 border-b border-border px-6 py-4">
             <div>
               <h2 className="text-base font-semibold">Recent documents</h2>
@@ -205,58 +220,8 @@ const Dashboard = () => {
               ))}
             </ul>
           )}
-        </section>
+      </section>
 
-        {/* Side column */}
-        <div className="space-y-6">
-          <section className="rounded-2xl border border-border bg-surface p-2 shadow-sm">
-            <h2 className="px-4 pb-2 pt-3 text-base font-semibold">Quick access</h2>
-            <ul>
-              {QUICK_ACTIONS.map(({ icon: Icon, label, description, path, tone }) => (
-                <li key={path}>
-                  <Link
-                    to={path}
-                    className="group flex items-center gap-3 rounded-xl px-4 py-3 transition-colors hover:bg-surface-hover/60"
-                  >
-                    <span className={`${tone} tone-tile flex h-9 w-9 shrink-0 items-center justify-center rounded-lg`}>
-                      <Icon size={17} strokeWidth={1.9} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium">{label}</span>
-                      <span className="block truncate text-xs text-muted-foreground">{description}</span>
-                    </span>
-                    <ArrowRight
-                      size={15}
-                      className="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
-                    />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          {!loading && unfiled > 0 && (
-            <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-              <div className="flex items-start gap-3">
-                <span className={`${FEATURE_TONES.unfiled} tone-tile flex h-9 w-9 shrink-0 items-center justify-center rounded-lg`}>
-                  <FolderOpen size={17} />
-                </span>
-                <div>
-                  <p className="text-sm font-semibold">
-                    {unfiled} document{unfiled !== 1 ? 's' : ''} need{unfiled === 1 ? 's' : ''} filing
-                  </p>
-                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                    Open a document and use its Folder Recommendation tab to file it.
-                  </p>
-                </div>
-              </div>
-              <Link to="/documents?view=unfiled" className="btn btn-secondary mt-4 w-full">
-                Review unfiled documents
-              </Link>
-            </section>
-          )}
-        </div>
-      </div>
     </AppLayout>
   );
 };

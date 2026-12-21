@@ -11,6 +11,7 @@ import {
   FolderPlus,
   LoaderCircle,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
   Upload,
@@ -21,15 +22,19 @@ import AppLayout from '../components/layout/AppLayout';
 import PageHeader from '../components/layout/PageHeader';
 import FileBadge from '../components/documents/FileBadge';
 import CreateFolderForm from '../components/documents/CreateFolderForm';
+import RecycleBin from '../components/documents/RecycleBin';
 import Modal from '../components/Modal';
 import apiClient from '../lib/api';
 import formatDate from '../lib/formatDate';
+import { ACTION_LABELS, fullDateTime, timeAgo, viewerName } from '../lib/access';
 import { fileTypeLabel } from '../lib/fileType';
 import { canPreview, openDocument } from '../lib/openDocument';
 import { FEATURE_TONES } from '../lib/tones';
 
 const ALL = 'all';
 const UNFILED = 'unfiled';
+const BIN = 'bin';
+const RETENTION_DAYS = 30;
 
 const FolderNavItem = ({ active, icon: Icon, tone, label, count, onClick }) => (
   <button
@@ -65,13 +70,23 @@ const DocumentsPage = () => {
   const [deleting, setDeleting] = useState(null); // document waiting for confirmation
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [bin, setBin] = useState({ items: [], retention_days: RETENTION_DAYS });
+  const [binBusyId, setBinBusyId] = useState(null);
+  const [purging, setPurging] = useState(null); // recycle-bin document waiting for "delete forever"
+  const [notice, setNotice] = useState(null); // { text, undo?: doc }
 
-  const applyData = useCallback(([foldersRes, docsRes]) => {
+  const applyData = useCallback(([foldersRes, docsRes, binRes]) => {
     setFolders(Array.isArray(foldersRes.data) ? foldersRes.data : []);
     setDocuments(Array.isArray(docsRes.data) ? docsRes.data : []);
+    if (binRes?.data?.items) setBin(binRes.data);
   }, []);
 
-  const fetchAll = () => Promise.all([apiClient.get('/folders'), apiClient.get('/documents')]);
+  const fetchAll = () =>
+    Promise.all([
+      apiClient.get('/folders'),
+      apiClient.get('/documents'),
+      apiClient.get('/recycle-bin').catch(() => null), // the bin must not block the main list
+    ]);
 
   useEffect(() => {
     fetchAll()
@@ -99,6 +114,14 @@ const DocumentsPage = () => {
     setError(null);
     try {
       await openDocument(doc.doc_id, doc.filename);
+      // The server has recorded this access; show it without reloading.
+      const access = {
+        uid: user?.uid,
+        name: user?.name,
+        action: canPreview(doc.filename) ? 'opened' : 'downloaded',
+        at: new Date().toISOString(),
+      };
+      setDocuments((prev) => prev.map((d) => (d.doc_id === doc.doc_id ? { ...d, last_access: access } : d)));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -106,17 +129,58 @@ const DocumentsPage = () => {
     }
   };
 
+  const reloadBin = () =>
+    apiClient
+      .get('/recycle-bin')
+      .then((res) => setBin(res.data))
+      .catch(() => {});
+
   const confirmDelete = async () => {
+    const doc = deleting;
     setDeletingBusy(true);
     try {
-      await apiClient.delete(`/documents/${deleting.doc_id}`);
-      setDocuments((prev) => prev.filter((d) => d.doc_id !== deleting.doc_id));
-      setDeleting(null);
+      await apiClient.delete(`/documents/${doc.doc_id}`);
+      setDocuments((prev) => prev.filter((d) => d.doc_id !== doc.doc_id));
+      setNotice({ text: `"${doc.filename}" was moved to the recycle bin.`, undo: doc });
+      reloadBin();
     } catch (err) {
       setError(err.response?.data?.detail || 'Unable to delete this document.');
-      setDeleting(null);
     } finally {
+      setDeleting(null);
       setDeletingBusy(false);
+    }
+  };
+
+  const restore = async (doc) => {
+    setBinBusyId(doc.doc_id);
+    setError(null);
+    try {
+      const res = await apiClient.post(`/recycle-bin/${doc.doc_id}/restore`);
+      const folder = res.data.folder;
+      setNotice({
+        text: `"${doc.filename}" was restored${folder ? ` to ${folder}` : doc.folder ? ' as unfiled (its folder no longer exists)' : ''}.`,
+      });
+      const [docsRes] = await Promise.all([apiClient.get('/documents'), reloadBin()]);
+      setDocuments(Array.isArray(docsRes.data) ? docsRes.data : []);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to restore this document.');
+    } finally {
+      setBinBusyId(null);
+    }
+  };
+
+  const confirmPurge = async () => {
+    const doc = purging;
+    setBinBusyId(doc.doc_id);
+    try {
+      await apiClient.delete(`/recycle-bin/${doc.doc_id}`);
+      setBin((prev) => ({ ...prev, items: prev.items.filter((d) => d.doc_id !== doc.doc_id) }));
+      setNotice({ text: `"${doc.filename}" was permanently deleted.` });
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to delete this document.');
+    } finally {
+      setPurging(null);
+      setBinBusyId(null);
     }
   };
 
@@ -132,7 +196,9 @@ const DocumentsPage = () => {
   const term = filter.trim().toLowerCase();
   const visible = inView.filter((d) => (d.filename || '').toLowerCase().includes(term));
 
-  const viewTitle = view === ALL ? 'All documents' : view === UNFILED ? 'Unfiled documents' : view;
+  const viewTitle =
+    view === ALL ? 'All documents' : view === UNFILED ? 'Unfiled documents' : view === BIN ? 'Recycle bin' : view;
+  const retention = bin.retention_days || RETENTION_DAYS;
   const activeFolder = folders.find((f) => f.name === view);
 
   return (
@@ -163,6 +229,38 @@ const DocumentsPage = () => {
           </>
         }
       />
+
+      {notice && (
+        <div className="animate-fade-in mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface p-4 text-sm shadow-sm">
+          <span className="tone-tile flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+            {notice.undo ? <Trash2 size={15} /> : <RotateCcw size={15} />}
+          </span>
+          <p className="min-w-0 flex-1">{notice.text}</p>
+          {notice.undo && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  restore(notice.undo);
+                }}
+                disabled={binBusyId === notice.undo.doc_id}
+                className="btn btn-secondary px-3 py-1.5 text-xs"
+              >
+                {binBusyId === notice.undo.doc_id ? <LoaderCircle size={14} className="animate-spin" /> : <RotateCcw size={14} />}
+                Undo
+              </button>
+              {view !== BIN && (
+                <button type="button" onClick={() => selectView(BIN)} className="text-xs font-medium underline-offset-4 hover:underline">
+                  View recycle bin
+                </button>
+              )}
+            </>
+          )}
+          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="text-muted-foreground hover:text-foreground">
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="animate-fade-in mb-6 flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
@@ -226,6 +324,16 @@ const DocumentsPage = () => {
               </span>
               New folder
             </button>
+
+            <div className="hidden border-t border-border lg:my-2 lg:block" />
+            <FolderNavItem
+              active={view === BIN}
+              icon={Trash2}
+              tone="tone-slate"
+              label="Recycle bin"
+              count={loading || bin.items.length === 0 ? null : bin.items.length}
+              onClick={() => selectView(BIN)}
+            />
           </nav>
         </aside>
 
@@ -235,10 +343,12 @@ const DocumentsPage = () => {
             <div className="min-w-0">
               <h2 className="truncate text-base font-semibold">{viewTitle}</h2>
               <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                {activeFolder?.description ||
-                  (view === UNFILED
-                    ? 'Not yet filed into a folder'
-                    : `${inView.length} document${inView.length !== 1 ? 's' : ''}`)}
+                {view === BIN
+                  ? `Deleted documents are kept for ${retention} days, then removed permanently.`
+                  : activeFolder?.description ||
+                    (view === UNFILED
+                      ? 'Not yet filed into a folder'
+                      : `${inView.length} document${inView.length !== 1 ? 's' : ''}`)}
               </p>
             </div>
             <div className="relative w-full sm:w-64">
@@ -276,6 +386,15 @@ const DocumentsPage = () => {
                 </li>
               ))}
             </ul>
+          ) : view === BIN ? (
+            <RecycleBin
+              items={bin.items}
+              filter={filter}
+              retentionDays={retention}
+              busyId={binBusyId}
+              onRestore={restore}
+              onDeleteForever={setPurging}
+            />
           ) : visible.length === 0 ? (
             <div className="flex flex-col items-center px-6 py-16 text-center">
               <div className={`${term ? FEATURE_TONES.search : FEATURE_TONES.documents} tone-tile mb-4 flex h-12 w-12 items-center justify-center rounded-xl`}>
@@ -301,12 +420,13 @@ const DocumentsPage = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px]">
+              <table className="w-full min-w-[780px]">
                 <thead>
                   <tr className="border-b border-border text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                     <th className="px-5 py-3">Name</th>
                     <th className="px-5 py-3">Uploaded by</th>
                     <th className="px-5 py-3">Date</th>
+                    <th className="px-5 py-3">Last viewed</th>
                     <th className="px-5 py-3 text-right">
                       <span className="sr-only">Actions</span>
                     </th>
@@ -342,6 +462,19 @@ const DocumentsPage = () => {
                         </td>
                         <td className="px-5 py-3.5 text-sm text-muted-foreground">{doc.uploaded_by_name || '—'}</td>
                         <td className="whitespace-nowrap px-5 py-3.5 text-sm text-muted-foreground">{formatDate(doc.uploaded_at)}</td>
+                        <td className="px-5 py-3.5">
+                          {doc.last_access ? (
+                            <div
+                              className="min-w-0"
+                              title={`${ACTION_LABELS[doc.last_access.action] || 'Accessed'} · ${fullDateTime(doc.last_access.at)}`}
+                            >
+                              <p className="max-w-[160px] truncate text-sm">{viewerName(doc.last_access, user)}</p>
+                              <p className="text-xs text-muted-foreground">{timeAgo(doc.last_access.at)}</p>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground/80">Not viewed yet</span>
+                          )}
+                        </td>
                         <td className="whitespace-nowrap px-5 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
@@ -399,8 +532,8 @@ const DocumentsPage = () => {
 
       {deleting && (
         <Modal
-          title="Delete document?"
-          description={`"${deleting.filename}" and its extracted information will be permanently removed.`}
+          title="Move to recycle bin?"
+          description={`"${deleting.filename}" will be moved to the recycle bin. You can restore it within ${retention} days; after that it is deleted permanently.`}
           onClose={() => !deletingBusy && setDeleting(null)}
         >
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -414,7 +547,30 @@ const DocumentsPage = () => {
               className="btn bg-red-600 font-semibold text-white shadow-sm hover:bg-red-700"
             >
               {deletingBusy ? <LoaderCircle size={16} className="animate-spin" /> : <Trash2 size={16} />}
-              Delete
+              Move to recycle bin
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {purging && (
+        <Modal
+          title="Delete forever?"
+          description={`"${purging.filename}" and its extracted information will be permanently removed. This cannot be undone.`}
+          onClose={() => binBusyId !== purging.doc_id && setPurging(null)}
+        >
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => setPurging(null)} disabled={binBusyId === purging.doc_id} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirmPurge}
+              disabled={binBusyId === purging.doc_id}
+              className="btn bg-red-600 font-semibold text-white shadow-sm hover:bg-red-700"
+            >
+              {binBusyId === purging.doc_id ? <LoaderCircle size={16} className="animate-spin" /> : <Trash2 size={16} />}
+              Delete forever
             </button>
           </div>
         </Modal>
